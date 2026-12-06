@@ -1,7 +1,7 @@
 
 <div align="center">
 
-# {🛠️} {123D-SC_MAKE}
+# 🛠️ 123D-SC_MAKE
 
 **The Solidcraft Version of Autodesk's discontinued 123dmake**
 
@@ -10,14 +10,13 @@
 > This project aims to replicate the slicing and slotting functionality of the old 123dmake program
 
 <div align="center">
-  <img src="{123D-SC_MAKE-Banner.png}" width="600" alt="{Project name} preview">
+  <img src="123D-SC_MAKE-Banner.png" width="600">
   <br><br>
-  <a href="#-roadmap">Roadmap</a>
 </div>
 
 ---
 <div align="center">
-  <img src="{App_Preview.png}" width="600">
+  <img src="App_Preview.png" width="600">
   <br><br>
 </div>
 ## 💡 Concept
