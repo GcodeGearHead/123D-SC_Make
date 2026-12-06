@@ -1,0 +1,4 @@
+/target/
+/.plugin-cargo/
+/dist/*
+!/dist/stacked-slice.zip
