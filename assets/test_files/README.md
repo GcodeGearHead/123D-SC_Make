@@ -1,5 +1,29 @@
 # Test model attribution
 
+## Generated slicing reference designs
+
+These designs are small, repeatable inputs for checking stacked-slice preview, section cleanup, and geometry behavior. Each JSON file is the SolidCraft command script used to build its matching `.sc` design. The first three also include STEP exports for use in other CAD tools.
+
+| Design | Files | Geometry |
+|---|---|---|
+| Box | `box_reference.json`, `.sc`, `.step` | Closed 100 × 80 × 60 mm box; volume 480,000 mm³. |
+| Sloped prism | `sloped_reference.json`, `.sc`, `.step` | Closed 100 × 80 mm sloped profile extruded 40 mm; volume 240,000 mm³. |
+| Concave U prism | `concave_reference.json`, `.sc`, `.step` | Closed 100 × 80 mm U profile with a 40 × 40 mm notch, extruded 40 mm; volume 256,000 mm³. |
+| Small profile gap mesh | `mesh_profile_gap.json`, `.sc`, `.obj` | 80 mm cube mesh with one intentionally offset side-face seam. At z = 40 mm the section has a 0.05 mm gap, within the plugin's 0.2 mm endpoint-repair tolerance. The mesh is intentionally open and is not suitable for volume or watertightness checks. |
+
+The solid models were measured after building. Their sketches are fully constrained, and each design contains one body so the plugin can use its default body selection. The mesh design's single mesh body is named `Mesh_Profile_Gap_Reference`.
+
+To regenerate from the repository root:
+
+```powershell
+solidcraft-cli run assets/test_files/box_reference.json --out assets/test_files/box_reference.step --save assets/test_files/box_reference.sc
+solidcraft-cli run assets/test_files/sloped_reference.json --out assets/test_files/sloped_reference.step --save assets/test_files/sloped_reference.sc
+solidcraft-cli run assets/test_files/concave_reference.json --out assets/test_files/concave_reference.step --save assets/test_files/concave_reference.sc
+solidcraft-cli run assets/test_files/mesh_profile_gap.json --script-relative --save assets/test_files/mesh_profile_gap.sc --allow-errors
+```
+
+`--allow-errors` is needed for the intentionally open mesh, whose volume is undefined. These test files are excluded from the installable plugin ZIP by the repository build script.
+
 ## Cute Low Poly Cat (No Supports)
 
 - **Creator:** Matthias L (@MatthiasL)
