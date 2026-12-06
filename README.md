@@ -10,18 +10,25 @@
 
 123D-SC_Make recreates the stacked-slice workflow from Autodesk 123D Make in SolidCraft. It turns a solid or mesh into material-thickness slabs, previews the slices, and exports nested DXF layouts.
 
+## Project status
+
+Version 0.6.6 provides stacked slices, preview, DXF export, and optional round dowel holes for the first slice set. Slot cutting remains disabled. Curved and radial slicing, folded panels, sheet-to-model assembly guidance, and contour-aware nesting are future work.
+
+See [ROADMAP.md](ROADMAP.md) for planned work.
+
 ## Download and install
 
-Download the ready-to-install [Stacked Slice DXF 0.5.0 package](dist/stacked-slice.zip). 
-In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested file export permission.
+SolidCraft 0.55.0 or later is required.
 
-SolidCraft 0.55.0 or later is required. 
-The plugin's requested host-call budget is 5,000; set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it.
+1. Download the [Stacked Slice DXF 0.6.6 package](dist/stacked-slice.zip).
+2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
+3. Set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it. The CLI's default ceiling is 256.
 
 ## What it does
 
 - Slices a selected solid or mesh into symmetric slabs at the chosen material thickness.
 - Offers a first slice set and an optional second set. Each has its own count or spacing and its own Euler rotation.
+- Optionally adds kerf-compensated round dowel holes to the first slice set when the second set is disabled. It keeps slices with no safe hole location and warns about them.
 - Shows the active slice sets in a 3D preview.
 - Exports the resulting profiles as individual DXFs, one multi-layout DXF, or a ZIP of per-sheet DXFs.
 - Packs profiles onto user-sized sheets with configurable margins and spacing.
@@ -57,10 +64,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 solidcraft-cli plugin check dist\stacked-slice.zip
 ```
 
-The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation.
+The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
 
-## Project status
+## License
 
-This repository currently provides stacked slices, preview, and DXF export. Interlocking slots, curved slicing, radial slicing, sheet-to-model assembly guidance, and 2D-contour-aware nesting are not included in 0.5.0.
-
-See [ROADMAP.md](ROADMAP.md) for planned work and [LICENSE](LICENSE) for the MIT license.
+[LICENSE](LICENSE) for the MIT license.

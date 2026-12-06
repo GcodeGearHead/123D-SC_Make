@@ -1,4 +1,5 @@
 /target/
 /.plugin-cargo/
+/plugin.wasm
 /dist/*
 !/dist/stacked-slice.zip

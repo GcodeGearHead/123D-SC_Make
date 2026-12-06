@@ -16,9 +16,41 @@ mkdir -p "dist/$id"
 wasm-tools component new target/wasm32-unknown-unknown/release/plugin.wasm -o "dist/$id/plugin.wasm"
 cp plugin.json "dist/$id/"
 if [ -d tests ]; then cp -R tests "dist/$id/"; fi
-# Files plugin.json refers to, such as icons, go in assets/ and ship in the zip.
-if [ -d assets ]; then cp -R assets "dist/$id/"; fi
+# Copy runtime assets referenced by the plugin. Project images and test fixtures are not package assets.
+if [ -d assets ]; then
+  find assets -type f ! -path 'assets/images/*' ! -path 'assets/test_files/*' -print |
+    while IFS= read -r file; do
+      mkdir -p "dist/$id/$(dirname "$file")"
+      cp "$file" "dist/$id/$file"
+    done
+fi
 (cd "dist/$id" && zip -qr "../$id.zip" . -x 'tests/*')
+
+version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "dist/$id/plugin.json")
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "Package has an invalid or missing version: $version" >&2
+  exit 1
+fi
+roadmap=ROADMAP.md
+heading_count=$(awk '/^## Available in / { count++ } END { print count+0 }' "$roadmap")
+if [ "$heading_count" -ne 1 ]; then
+  echo 'ROADMAP.md must contain exactly one "## Available in <version>" heading.' >&2
+  exit 1
+fi
+roadmap_tmp="$roadmap.tmp.$$"
+if ! awk -v version="$version" '
+  /^## Available in / {
+    sub(/^## Available in .*/, "## Available in " version)
+    count++
+  }
+  { print }
+  END { if (count != 1) exit 1 }
+' "$roadmap" > "$roadmap_tmp"; then
+  rm -f "$roadmap_tmp"
+  echo 'Failed to update the version heading in ROADMAP.md.' >&2
+  exit 1
+fi
+mv "$roadmap_tmp" "$roadmap"
 
 # In GitHub Actions, later steps read the id from PLUGIN_ID.
 if [ -n "${GITHUB_ENV:-}" ]; then echo "PLUGIN_ID=$id" >> "$GITHUB_ENV"; fi

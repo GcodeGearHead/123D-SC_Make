@@ -15,8 +15,18 @@ wasm-tools component new target/wasm32-unknown-unknown/release/plugin.wasm -o (J
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Copy-Item plugin.json $package
 if (Test-Path tests) { Copy-Item -Recurse tests $package }
-# Files plugin.json refers to, such as icons, go in assets\ and ship in the zip.
-if (Test-Path assets) { Copy-Item -Recurse assets $package }
+# Copy runtime assets referenced by the plugin. Project images and test fixtures are not package assets.
+if (Test-Path assets) {
+    $assetRoot = (Resolve-Path assets).Path
+    Get-ChildItem $assetRoot -Recurse -File | Where-Object {
+        $_.FullName -notmatch '[\\/](images|test_files)[\\/]'
+    } | ForEach-Object {
+        $relative = $_.FullName.Substring($assetRoot.Length + 1)
+        $destination = Join-Path (Join-Path $package 'assets') $relative
+        New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
+        Copy-Item $_.FullName $destination
+    }
+}
 
 # The zip's paths use `/`, which SolidCraft requires. Compress-Archive in Windows PowerShell 5.1
 # writes `\` for files in folders, such as assets\icon.svg, so the zip is written here instead.
@@ -33,5 +43,18 @@ try {
 } finally {
     $zip.Dispose()
 }
+
+$packageVersion = (Get-Content (Join-Path $package 'plugin.json') -Raw | ConvertFrom-Json).version
+if ($packageVersion -notmatch '^\d+\.\d+\.\d+$') {
+    throw "Package has an invalid or missing version: $packageVersion"
+}
+$roadmapPath = Join-Path (Get-Location).Path 'ROADMAP.md'
+$roadmapText = [System.IO.File]::ReadAllText($roadmapPath)
+$versionHeading = '(?m)^## Available in [^\r\n]+'
+if ([regex]::Matches($roadmapText, $versionHeading).Count -ne 1) {
+    throw 'ROADMAP.md must contain exactly one "## Available in <version>" heading.'
+}
+$roadmapText = [regex]::Replace($roadmapText, $versionHeading, "## Available in $packageVersion", 1)
+[System.IO.File]::WriteAllText($roadmapPath, $roadmapText, [System.Text.UTF8Encoding]::new($false))
 
 Write-Output "Built $package\ and $package.zip"

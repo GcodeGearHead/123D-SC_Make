@@ -1,13 +1,13 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.5.0",
+  "version": "0.6.6",
   "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],
   "runtime": {
     "module": "plugin.wasm",
-    "commands": ["document.inspect", "plugin.preview", "sketch.create", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.export_dxf", "sketch.cancel", "solid.extrude", "selection.delete", "browser.visibility", "view.fit"],
+    "commands": ["document.inspect", "plugin.preview", "sketch.create", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.circle.center", "sketch.cancel", "solid.extrude", "selection.delete", "browser.visibility", "appearance.assign", "view.fit", "component.create", "component.move_features"],
     "entries": [{
       "name": "stack",
       "effect": "edit",
@@ -26,7 +26,10 @@
           "spacing_auto_reference_mm": {"type": "number", "title": "Internal spacing reference", "default": -1, "minimum": -2, "unit": "mm"},
           "rotation_x_deg": {"type": "number", "title": "Slice rotation X", "description": "Euler rotation about world X. Rotations apply X, then Y, then Z to the world Z direction.", "default": 0, "unit": "deg", "x-solidcraft-section": "First slice direction"},
           "rotation_y_deg": {"type": "number", "title": "Slice rotation Y", "default": 0, "unit": "deg"},
-          "rotation_z_deg": {"type": "number", "title": "Slice rotation Z", "default": 0, "unit": "deg"},
+          "rotation_z_deg": {"type": "number", "title": "Slice rotation Z", "default": 90, "unit": "deg"},
+          "connect_slices": {"type": "boolean", "title": "Connect slices with dowel holes", "default": false, "x-solidcraft-section": "Dowel connection"},
+          "kerf_mm": {"type": "number", "title": "Laser kerf", "default": 0.05, "minimum": 0, "unit": "mm", "x-solidcraft-section": "Dowel connection"},
+          "rod_diameter_mm": {"type": "number", "title": "Dowel diameter", "description": "Preview keeps every slice; unreachable slices are highlighted red and listed in the warning.", "default": 3, "minimum": 0.1, "unit": "mm", "x-solidcraft-section": "Dowel connection"},
           "set2_enabled": {"type": "boolean", "title": "Use second slice direction", "default": false, "x-solidcraft-section": "Second slice set"},
           "set2_distribution": {"type": "string", "title": "Slice distribution", "enum": ["spacing", "count"], "default": "spacing"},
           "set2_slice_count": {"type": "integer", "title": "Requested slice count", "default": 20, "minimum": 1},
@@ -35,8 +38,8 @@
           "set2_rotation_x_deg": {"type": "number", "title": "Slice rotation X", "description": "Euler rotation about world X. Rotations apply X, then Y, then Z to the world Z direction.", "default": 90, "unit": "deg"},
           "set2_rotation_y_deg": {"type": "number", "title": "Slice rotation Y", "default": 0, "unit": "deg"},
           "set2_rotation_z_deg": {"type": "number", "title": "Slice rotation Z", "default": 0, "unit": "deg"},
-          "sheet_width_mm": {"type": "number", "title": "Stock sheet width", "minimum": 1, "unit": "mm", "x-solidcraft-section": "Stock sheet"},
-          "sheet_height_mm": {"type": "number", "title": "Stock sheet height", "minimum": 1, "unit": "mm"},
+          "sheet_width_mm": {"type": "number", "title": "Stock sheet width", "description": "Minimum 400 mm. Run increases this as needed to fit the largest slice plus both edge margins.", "default": 400, "minimum": 400, "unit": "mm", "x-solidcraft-section": "Stock sheet"},
+          "sheet_height_mm": {"type": "number", "title": "Stock sheet height", "description": "Minimum 400 mm. Run increases this as needed to fit the largest slice plus both edge margins.", "default": 400, "minimum": 400, "unit": "mm"},
           "sheet_margin_mm": {"type": "number", "title": "Sheet edge margin", "default": 5, "minimum": 0, "unit": "mm"},
           "export_mode": {"type": "string", "title": "DXF output", "enum": ["individual", "multi_layout", "zip"], "default": "individual", "x-solidcraft-section": "DXF output"},
           "file_prefix": {"type": "string", "title": "Output file prefix", "default": "slice"}
@@ -45,7 +48,6 @@
       "slots": [{"kind": "ribbon", "name": "Model"}]
     }],
     "permissions": {
-      "command_groups": ["file"],
       "files": [{"name": "exports", "write": true}]
     },
     "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 5000}

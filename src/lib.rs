@@ -20,6 +20,15 @@ struct DxfEntity { kind: String, pairs: Vec<(i32, String)> }
 struct DxfPart { slice: usize, entities: Vec<DxfEntity>, min_x: f64, min_y: f64, max_x: f64, max_y: f64 }
 
 #[derive(Clone)]
+struct BoundarySegment { a: [f64; 2], b: [f64; 2] }
+
+#[derive(Clone)]
+struct SliceProfile { segments: Vec<BoundarySegment>, min_x: f64, min_y: f64, max_x: f64, max_y: f64 }
+
+struct DowelPlan { center: [f64; 2], slice_indices: Vec<usize> }
+struct DowelPlacement { plans: Vec<DowelPlan>, unconnected: Vec<usize> }
+
+#[derive(Clone)]
 struct Placement { part: DxfPart, x: f64, y: f64, rotate: bool }
 
 #[derive(Default)]
@@ -48,6 +57,10 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         for key in ["set2_distribution", "set2_slice_count", "set2_spacing_mm", "set2_rotation_x_deg", "set2_rotation_y_deg", "set2_rotation_z_deg", "set2_spacing_auto_reference_mm"] {
             patches.insert(key.into(), json!({"visible": second_enabled}));
         }
+        let dowels_enabled = !second_enabled && values.get("connect_slices").and_then(Value::as_bool).unwrap_or(false);
+        patches.insert("connect_slices".into(), json!({"visible": !second_enabled}));
+        patches.insert("rod_diameter_mm".into(), json!({"visible": dowels_enabled, "hint": if dowels_enabled { "Preview keeps every slice; unreachable slices are red and their numbers appear in the warning." } else { "" }}));
+        patches.insert("kerf_mm".into(), json!({"visible": dowels_enabled}));
         let Some(thickness) = values.get("material_thickness_mm").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0) else { return Ok(Value::Object(patches).to_string()); };
         let body_name = values.get("body").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
         for key in if second_enabled { vec!["spacing_mm", "set2_spacing_mm"] } else { vec!["spacing_mm"] } {
@@ -98,7 +111,7 @@ fn update_auto_spacing(patches: &mut serde_json::Map<String, Value>, values: &Va
 }
 
 #[derive(Clone)]
-struct SliceBody { name: String, normal: [f64; 3], offset: f64 }
+struct SliceBody { names: Vec<String>, profile: Option<DxfPart> }
 
 fn run_stack(params: &Value) -> Result<String, PluginError> {
     let mut created = Vec::new();
@@ -112,6 +125,11 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("preview").and_then(Value::as_bool).unwrap_or(false);
     let thickness = positive(params, "material_thickness_mm", 3.0)?;
     let second_enabled = params.get("set2_enabled").and_then(Value::as_bool).unwrap_or(false);
+    let connect_slices = !second_enabled && params.get("connect_slices").and_then(Value::as_bool).unwrap_or(false);
+    let rod_diameter = if connect_slices { positive(params, "rod_diameter_mm", 3.0)? } else { 3.0 };
+    let kerf = if connect_slices { nonnegative(params, "kerf_mm", 0.05)? } else { 0.0 };
+    let hole_diameter = rod_diameter - kerf;
+    if connect_slices && hole_diameter <= 0.0 { return Err(invalid("kerf_mm", "kerf must be smaller than the dowel diameter")); }
     let direction1 = slice_direction(params)?;
     let direction2 = if second_enabled { Some(slice_direction_2(params)?) } else { None };
     let prefix = safe_prefix(params.get("file_prefix").and_then(Value::as_str).unwrap_or("slice"));
@@ -127,6 +145,8 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     else { return Err(invalid("body", "enter the body name; this design has more than one body")); };
     let body_name = body.get("name").and_then(Value::as_str).ok_or_else(|| invalid("body", "body has no name"))?;
     let (min, max) = bbox(body)?;
+    let slice_center = [(min[0]+max[0])/2.0,(min[1]+max[1])/2.0,(min[2]+max[2])/2.0];
+    let (slice_axis_low,slice_axis_high)=projected_bounds(min,max,direction1);
     let (positions1, effective1) = slice_positions(params, min, max, direction1, "distribution", "spacing_mm", "slice_count", thickness)?;
     let (positions2, effective2) = if let Some(direction2) = direction2 {
         let (positions, effective) = slice_positions(params, min, max, direction2, "set2_distribution", "set2_spacing_mm", "set2_slice_count", thickness)?;
@@ -135,35 +155,57 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let axes1 = plane_axes(direction1);
     let axes2 = direction2.map(plane_axes).unwrap_or_else(|| plane_axes(direction1));
     let mut sketches = Vec::new();
-    let set1 = create_slice_set(body_name, 1, direction1, axes1, &positions1, thickness, created, &mut sketches)?;
-    let set2 = if let Some(direction2) = direction2 { create_slice_set(body_name, 2, direction2, axes2, &positions2, thickness, created, &mut sketches)? } else { Vec::new() };
+    let mut generated_features = Vec::new();
+    let capture_profiles = !preview || connect_slices;
+    let set1 = create_slice_set(body_name, 1, direction1, axes1, &positions1, thickness, capture_profiles, created, &mut sketches, &mut generated_features)?;
+    let set2 = if let Some(direction2) = direction2 { create_slice_set(body_name, 2, direction2, axes2, &positions2, thickness, capture_profiles, created, &mut sketches, &mut generated_features)? } else { Vec::new() };
     if set1.is_empty() || (second_enabled && set2.is_empty()) { return Err(PluginError::Unsupported("a requested slice set produced no closed solid profiles".into())); }
+    let dowel_center=[dot(slice_center,axes1.0),dot(slice_center,axes1.1)];
+    let dowel_placement = if connect_slices { plan_dowels(&set1, thickness, hole_diameter, dowel_center)? } else { DowelPlacement{plans:Vec::new(),unconnected:Vec::new()} };
+    if connect_slices { cut_dowel_holes(&dowel_placement.plans, &set1, direction1, axes1, slice_axis_low, slice_axis_high, hole_diameter, &mut sketches, &mut generated_features)?; }
+    let disconnected_names: Vec<String> = dowel_placement.unconnected.iter().filter_map(|i|set1.get(*i)).flat_map(|s|s.names.clone()).collect();
+    if preview && !disconnected_names.is_empty(){run_json("appearance.assign",json!({"bodies":disconnected_names,"color":"#ff3030","name":"Unconnected slice"}))?;}
 
     if preview {
         run_json("browser.visibility", json!({"visible": false, "items": [body_name]}))?;
         if !sketches.is_empty() { run_json("browser.visibility", json!({"visible": false, "items": sketches}))?; }
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "body": body_name, "slice_sets": [set1.len(), set2.len()]}).to_string());
+        return Ok(json!({"preview": true, "body": body_name, "slice_sets": [set1.len(), set2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "unconnected_slices": dowel_placement.unconnected.iter().map(|i|i+1).collect::<Vec<_>>(), "warning": dowel_warning(&dowel_placement.unconnected)}).to_string());
     }
 
-    let sheet_width = positive(params, "sheet_width_mm", 0.0)?;
-    let sheet_height = positive(params, "sheet_height_mm", 0.0)?;
+    let requested_sheet_width = positive(params, "sheet_width_mm", 400.0)?.max(400.0);
+    let requested_sheet_height = positive(params, "sheet_height_mm", 400.0)?.max(400.0);
     let margin = nonnegative(params, "sheet_margin_mm", 5.0)?;
     let part_spacing = nonnegative(params, "part_spacing_mm", 1.0)?;
     let export_mode = params.get("export_mode").and_then(Value::as_str).unwrap_or("individual");
     if !matches!(export_mode, "individual" | "multi_layout" | "zip") { return Err(invalid("export_mode", "choose individual, multi_layout, or zip")); }
-    let usable_width = sheet_width - 2.0 * margin;
-    let usable_height = sheet_height - 2.0 * margin;
+    let usable_width = requested_sheet_width - 2.0 * margin;
+    let usable_height = requested_sheet_height - 2.0 * margin;
     if usable_width <= 0.0 || usable_height <= 0.0 { return Err(invalid("sheet_margin_mm", "the sheet margins leave no usable stock area")); }
 
     let mut parts = Vec::new();
     let mut skipped = 0usize;
     for (index, slice) in set1.iter().chain(set2.iter()).enumerate() {
-        let dxf = export_slice_profile(slice, index + 1)?;
-        if !has_dxf_entities(&dxf) { skipped += 1; continue; }
-        parts.push(parse_part(index + 1, &dxf)?);
+        let Some(mut part) = slice.profile.clone() else { return Err(PluginError::Unsupported(format!("Section geometry for slice {} was not captured", index+1))); };
+        part.slice = index + 1;
+        if part.entities.is_empty() { skipped += 1; continue; }
+        if connect_slices && index < set1.len() {
+            for plan in &dowel_placement.plans { if plan.slice_indices.contains(&index) { part.entities.push(circle_entity(plan.center, hole_diameter)); } }
+            let mut bounds=(f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY);
+            for entity in &part.entities { include_entity_bounds(entity,&mut bounds)?; }
+            part.min_x=bounds.0;part.min_y=bounds.1;part.max_x=bounds.2;part.max_y=bounds.3;
+        }
+        parts.push(part);
     }
     if parts.is_empty() { return Err(PluginError::Unsupported("no non-empty section profiles were found".into())); }
+    // Keep at least one full slice on a sheet in its authored orientation,
+    // with the requested edge margin on both sides.
+    let min_slice_width = parts.iter().map(part_width).fold(0.0_f64,f64::max) + 2.0*margin;
+    let min_slice_height = parts.iter().map(part_height).fold(0.0_f64,f64::max) + 2.0*margin;
+    let sheet_width = requested_sheet_width.max(min_slice_width).max(400.0);
+    let sheet_height = requested_sheet_height.max(min_slice_height).max(400.0);
+    let usable_width = sheet_width - 2.0*margin;
+    let usable_height = sheet_height - 2.0*margin;
     let sheets = pack_parts(parts, usable_width, usable_height, margin, part_spacing)?;
     let outputs = match export_mode {
         "individual" => sheets.iter().enumerate().map(|(i,s)| (format!("{prefix}-sheet-{:03}.dxf",i+1), single_sheet_dxf(s))).collect::<Vec<_>>(),
@@ -171,14 +213,22 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         "multi_layout" => vec![(format!("{prefix}-all-sheets.dxf"),multi_layout_dxf(&sheets,sheet_width,sheet_height))],
         _ => unreachable!(),
     };
-    delete_bodies(created)?;
-    created.clear();
     for (name, bytes) in &outputs { files::write_file("exports", name, bytes.as_slice())?; }
+    let component_name = "Stacked Slice Output";
+    run_json("component.create",json!({"name":component_name,"activate":false}))?;
+    let mut features = generated_features;
+    features.extend(sketches.iter().cloned());
+    if !features.is_empty() {
+        run_json("component.move_features",json!({"features":features,"component":component_name}))?;
+    }
+    created.clear();
     Ok(json!({
         "body": body_name, "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
         "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
         "slice_sets": [positions1.len(),positions2.len()],
-        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "export_mode": export_mode,
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "dowel_holes": dowel_placement.plans.len(),
+        "unconnected_slices": dowel_placement.unconnected.iter().map(|i|i+1).collect::<Vec<_>>(), "warning": dowel_warning(&dowel_placement.unconnected),
+        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_mode": export_mode,
         "empty_sections_skipped": skipped, "files": outputs.iter().map(|(name,_)| name).collect::<Vec<_>>(),
         "output": "independent cross-section slices nested on user-sized stock sheets"
     }).to_string())
@@ -194,27 +244,31 @@ fn slice_positions(params: &Value, min: [f64;3], max: [f64;3], direction: [f64;3
     }
 }
 
-fn create_slice_set(source: &str, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, created: &mut Vec<String>, sketches: &mut Vec<String>) -> Result<Vec<SliceBody>,PluginError> {
+fn create_slice_set(source: &str, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>) -> Result<Vec<SliceBody>,PluginError> {
     let mut slices=Vec::new();
     for (i,offset) in positions.iter().enumerate() {
         let name=format!("Stack Set {set} Slice {:03}",i+1);
-        let Some(body)=create_slice(source,normal,axes,*offset,thickness,&name,created,sketches)? else{continue};
-        slices.push(SliceBody{name:body,normal,offset:*offset});
+        let Some((bodies,profile))=create_slice(source,normal,axes,*offset,thickness,&name,capture,i+1,created,sketches,generated_features)? else{continue};
+        slices.push(SliceBody{names:bodies,profile});
     }
     Ok(slices)
 }
 
-fn create_slice(source:&str,normal:[f64;3],axes:([f64;3],[f64;3]),offset:f64,thickness:f64,name:&str,created:&mut Vec<String>,sketches:&mut Vec<String>)->Result<Option<String>,PluginError>{
+fn create_slice(source:&str,normal:[f64;3],axes:([f64;3],[f64;3]),offset:f64,thickness:f64,name:&str,capture:bool,index:usize,created:&mut Vec<String>,sketches:&mut Vec<String>,generated_features:&mut Vec<String>)->Result<Option<(Vec<String>,Option<DxfPart>)>,PluginError>{
     let origin=[normal[0]*offset,normal[1]*offset,normal[2]*offset];
     let profile=format!("{name} Profile");
     run_json("sketch.create",json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":profile}))?;
     let fitted=match run_json("sketch.fit_curves_to_section",json!({"body":source})){Ok(v)=>v,Err(e) if is_empty_section_error(&e)=>{let _=commands::run("sketch.cancel","{}");return Ok(None)},Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)}};
     if fitted.pointer("/created/curves").and_then(Value::as_array).map(Vec::len).unwrap_or(0)==0 { let _=commands::run("sketch.cancel","{}"); return Ok(None); }
     if let Err(e)=repair_section_profile(&profile) { let _=commands::run("sketch.cancel","{}"); return Err(e); }
-    if let Err(e)=run_json("solid.extrude",json!({"sketch":profile,"profiles":"all","distance":thickness,"direction":"symmetric","operation":"new","name":name,"body_name":name})){let _=commands::run("sketch.cancel","{}");return Err(e);}
-    created.push(name.to_string());
+    let section = if capture { match sketch_profile_part(&profile,index) { Ok(part)=>Some(part),Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)} } } else { None };
+    let extruded=match run_json("solid.extrude",json!({"sketch":profile,"profiles":"all","distance":thickness,"direction":"symmetric","operation":"new","name":name,"body_name":name})){Ok(v)=>v,Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)}};
+    let mut body_names:Vec<String>=extruded.get("created_bodies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    if body_names.is_empty(){body_names.push(name.to_string());}
+    created.extend(body_names.iter().cloned());
     sketches.push(profile);
-    Ok(Some(name.to_string()))
+    generated_features.push(name.to_string());
+    Ok(Some((body_names,section)))
 }
 
 fn is_empty_section_error(error: &PluginError) -> bool {
@@ -276,49 +330,71 @@ fn point_xy(point:&Value)->Option<[f64;2]>{
 
 fn distance2(a:[f64;2],b:[f64;2])->f64{(a[0]-b[0]).powi(2)+(a[1]-b[1]).powi(2)}
 
-fn export_slice_profile(slice:&SliceBody,index:usize)->Result<String,PluginError>{
-    let axes=plane_axes(slice.normal);let origin=[slice.normal[0]*slice.offset,slice.normal[1]*slice.offset,slice.normal[2]*slice.offset];let sketch=format!("Export Slice {index:03}");
-    run_json("sketch.create",json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":sketch}))?;
-    let result=(||{run_json("sketch.fit_curves_to_section",json!({"body":slice.name}))?;repair_section_profile(&sketch)?;run_json("sketch.export_dxf",json!({"units":"mm","join":false}))})();
-    let cancelled=commands::run("sketch.cancel","{}");let exported=result?;cancelled?;
-    find_dxf(&exported).map(ToOwned::to_owned).ok_or_else(||invalid("export",format!("SolidCraft returned no DXF for slice {index}")))
-}
-
 fn delete_bodies(names:&[String])->Result<(),PluginError>{
     let mut unique=std::collections::HashSet::new();let items:Vec<Value>=names.iter().filter(|n|unique.insert((*n).clone())).map(|name|json!({"type":"body","name":name})).collect();
     if items.is_empty(){return Ok(());}run_json("selection.delete",json!({"items":items})).map(|_|())
 }
 
-fn parse_part(slice: usize, dxf: &str) -> Result<DxfPart, PluginError> {
-    let lines: Vec<&str> = dxf.lines().collect();
-    let mut pairs = Vec::new();
-    for pair in lines.chunks_exact(2) {
-        if let Ok(code) = pair[0].trim().parse::<i32>() {
-            pairs.push((code, pair[1].trim().to_string()));
+fn sketch_profile_part(sketch:&str,slice:usize)->Result<DxfPart,PluginError>{
+    let detail=run_json("sketch.inspect",json!({"sketch":sketch}))?;
+    let mut ids=std::collections::HashSet::new();
+    for profile in detail.get("profiles").and_then(Value::as_array).into_iter().flatten(){
+        if let Some(curves)=profile.get("curves"){collect_curve_ids(curves,&mut ids);}
+        if let Some(holes)=profile.get("holes"){collect_curve_ids(holes,&mut ids);}
+    }
+    let curves=detail.get("curves").and_then(Value::as_array).ok_or_else(||invalid("section","SolidCraft returned no sketch curves"))?;
+    let mut entities=Vec::new();
+    for curve in curves{
+        if curve.get("construction").and_then(Value::as_bool).unwrap_or(false){continue;}
+        if curve.get("id").and_then(Value::as_str).is_some_and(|id|ids.contains(id)){
+            entities.push(sketch_curve_entity(curve)?);
         }
     }
-    let start = pairs.windows(2).position(|w| w[0].0 == 0 && w[0].1 == "SECTION" && w[1].0 == 2 && w[1].1 == "ENTITIES")
-        .ok_or_else(|| invalid("export", format!("slice {slice} DXF has no ENTITIES section")))? + 2;
-    let mut entities = Vec::new();
-    let mut current: Option<DxfEntity> = None;
-    for (code, value) in pairs.into_iter().skip(start) {
-        if code == 0 {
-            if let Some(entity) = current.take() { entities.push(entity); }
-            if value == "ENDSEC" { break; }
-            current = Some(DxfEntity { kind: value, pairs: Vec::new() });
-        } else if let Some(entity) = current.as_mut() {
-            entity.pairs.push((code, value));
-        }
+    let mut bounds=(f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY);
+    for entity in &entities{include_entity_bounds(entity,&mut bounds)?;}
+    if entities.is_empty() || !bounds.0.is_finite(){return Err(PluginError::Unsupported(format!("Slice {slice} has no supported closed section geometry")));}
+    Ok(DxfPart{slice,entities,min_x:bounds.0,min_y:bounds.1,max_x:bounds.2,max_y:bounds.3})
+}
+
+fn collect_curve_ids(value:&Value,ids:&mut std::collections::HashSet<String>){
+    match value{
+        Value::String(s)=>{ids.insert(s.clone());},
+        Value::Array(values)=>for value in values{collect_curve_ids(value,ids);},
+        _=>{}
     }
-    if let Some(entity) = current { entities.push(entity); }
-    let mut bounds = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for entity in &entities {
-        include_entity_bounds(entity, &mut bounds)?;
-    }
-    if entities.is_empty() || !bounds.0.is_finite() || !bounds.1.is_finite() {
-        return Err(invalid("export", format!("slice {slice} has no nestable DXF geometry")));
-    }
-    Ok(DxfPart { slice, entities, min_x: bounds.0, min_y: bounds.1, max_x: bounds.2, max_y: bounds.3 })
+}
+
+fn sketch_curve_entity(curve:&Value)->Result<DxfEntity,PluginError>{
+    let kind=curve.get("type").and_then(Value::as_str).unwrap_or("");
+    let point=|key:&str|->Result<[f64;2],PluginError>{
+        let a=curve.get(key).and_then(Value::as_array).ok_or_else(||invalid("section",format!("section {kind} has no {key}")))?;
+        if a.len()<2{return Err(invalid("section",format!("section {kind} has an invalid {key}")));}
+        Ok([a[0].as_f64().ok_or_else(||invalid("section","invalid section coordinate"))?,a[1].as_f64().ok_or_else(||invalid("section","invalid section coordinate"))?])
+    };
+    let num=|key:&str|curve.get(key).and_then(Value::as_f64).ok_or_else(||invalid("section",format!("section {kind} has no {key}")));
+    let entity=match kind{
+        "line"=>{let a=point("start_at")?;let b=point("end_at")?;DxfEntity{kind:"LINE".into(),pairs:vec![(10,a[0].to_string()),(20,a[1].to_string()),(11,b[0].to_string()),(21,b[1].to_string())]}},
+        "circle"=>{let c=point("center_at")?;DxfEntity{kind:"CIRCLE".into(),pairs:vec![(10,c[0].to_string()),(20,c[1].to_string()),(40,num("radius")?.abs().to_string())]}},
+        "arc"=>{
+            let c=point("center_at")?;let start=point("start_at")?;let end=point("end_at")?;let clockwise=curve.get("clockwise").and_then(Value::as_bool).unwrap_or(false);
+            let (a,b)=if clockwise{(end,start)}else{(start,end)};
+            let a0=(a[1]-c[1]).atan2(a[0]-c[0]).to_degrees().rem_euclid(360.0);let a1=(b[1]-c[1]).atan2(b[0]-c[0]).to_degrees().rem_euclid(360.0);
+            DxfEntity{kind:"ARC".into(),pairs:vec![(10,c[0].to_string()),(20,c[1].to_string()),(40,num("radius")?.abs().to_string()),(50,a0.to_string()),(51,a1.to_string())]}
+        },
+        "ellipse"=>{
+            let c=point("center_at")?;let major=point("major_at")?;let rx=(major[0]-c[0]).hypot(major[1]-c[1]);let ry=num("minor_radius")?.abs();
+            if rx<=1e-12||ry<=1e-12{return Err(invalid("section","section ellipse has zero radius"));}
+            let theta=(major[1]-c[1]).atan2(major[0]-c[0]);let steps=96usize;let mut pairs=vec![(70,"1".into())];
+            for i in 0..steps{let t=std::f64::consts::TAU*i as f64/steps as f64;let x=c[0]+rx*t.cos()*theta.cos()-ry*t.sin()*theta.sin();let y=c[1]+rx*t.cos()*theta.sin()+ry*t.sin()*theta.cos();pairs.push((10,x.to_string()));pairs.push((20,y.to_string()));}
+            DxfEntity{kind:"LWPOLYLINE".into(),pairs}
+        },
+        other=>return Err(PluginError::Unsupported(format!("DXF export cannot yet approximate section curve type `{other}` without SolidCraft's file command permission")))
+    };
+    Ok(entity)
+}
+
+fn circle_entity(center:[f64;2],diameter:f64)->DxfEntity{
+    DxfEntity{kind:"CIRCLE".into(),pairs:vec![(10,center[0].to_string()),(20,center[1].to_string()),(40,(diameter/2.0).to_string())]}
 }
 
 fn include_entity_bounds(entity: &DxfEntity, b: &mut (f64, f64, f64, f64)) -> Result<(), PluginError> {
@@ -375,6 +451,119 @@ fn include_entity_bounds(entity: &DxfEntity, b: &mut (f64, f64, f64, f64)) -> Re
             }
         }
         other => return Err(invalid("export", format!("unsupported DXF section entity {other}"))),
+    }
+    Ok(())
+}
+
+fn plan_dowels(slices: &[SliceBody], thickness: f64, hole_diameter: f64, model_center: [f64;2]) -> Result<DowelPlacement, PluginError> {
+    let clearance = thickness + hole_diameter / 2.0;
+    let profiles: Vec<SliceProfile> = slices.iter().map(|s| {
+        let part = s.profile.as_ref().ok_or_else(|| PluginError::Unsupported("Could not capture a slice outline for dowel placement".into()))?;
+        profile_segments(part)
+    }).collect::<Result<_, _>>()?;
+    let mut plans = Vec::new();
+    let mut covered=vec![false;slices.len()];
+    add_dowel_plan(model_center,&profiles,clearance,&mut plans,&mut covered);
+    for (i,profile) in profiles.iter().enumerate(){
+        if covered[i]{continue;}
+        let target=[(profile.min_x+profile.max_x)/2.0,(profile.min_y+profile.max_y)/2.0];
+        if let Some(center)=nearest_safe_center(profile,target,clearance,thickness,hole_diameter){add_dowel_plan(center,&profiles,clearance,&mut plans,&mut covered);}
+    }
+    // A slice at a changing contour must retain both neighboring index positions.
+    // Find a position safe in both profiles for every adjacent pair; propagate
+    // that position to every other slice that can safely accept it as well.
+    let mut unconnected=Vec::new();
+    for i in 0..profiles.len().saturating_sub(1){
+        let shared=plans.iter().any(|p|p.slice_indices.contains(&i)&&p.slice_indices.contains(&(i+1)));
+        if shared{continue;}
+        if let Some(center)=nearest_common_safe_center(&profiles[i],&profiles[i+1],model_center,clearance,thickness,hole_diameter){
+            add_dowel_plan(center,&profiles,clearance,&mut plans,&mut covered);
+        }else{
+            unconnected.push(i);unconnected.push(i+1);
+        }
+    }
+    for (i,was_covered) in covered.iter().enumerate(){if !was_covered{unconnected.push(i);}}
+    unconnected.sort_unstable();unconnected.dedup();
+    Ok(DowelPlacement{plans,unconnected})
+}
+
+fn add_dowel_plan(center:[f64;2],profiles:&[SliceProfile],clearance:f64,plans:&mut Vec<DowelPlan>,covered:&mut[bool]){
+    let indices:Vec<usize>=profiles.iter().enumerate().filter_map(|(i,p)|profile_contains(p,center,clearance).then_some(i)).collect();
+    for i in &indices{covered[*i]=true;}
+    if !indices.is_empty()&&!plans.iter().any(|plan|distance2(plan.center,center)<1e-8){plans.push(DowelPlan{center,slice_indices:indices});}
+}
+
+fn nearest_common_safe_center(a:&SliceProfile,b:&SliceProfile,target:[f64;2],clearance:f64,thickness:f64,hole_diameter:f64)->Option<[f64;2]>{
+    let min_x=a.min_x.max(b.min_x);let max_x=a.max_x.min(b.max_x);
+    let min_y=a.min_y.max(b.min_y);let max_y=a.max_y.min(b.max_y);
+    if min_x>=max_x||min_y>=max_y{return None;}
+    let mut step=(thickness.min(hole_diameter)/4.0).max(0.25);
+    let (nx,ny)=loop{let nx=((max_x-min_x)/step).ceil() as usize+1;let ny=((max_y-min_y)/step).ceil() as usize+1;if nx.saturating_mul(ny)<=30000{break(nx,ny);}step*=1.5;};
+    let mut best:Option<(f64,[f64;2])>=None;
+    for iy in 0..ny{for ix in 0..nx{
+        let p=[min_x+ix as f64*step,min_y+iy as f64*step];
+        if profile_contains(a,p,clearance)&&profile_contains(b,p,clearance){let score=distance2(p,target);if best.as_ref().is_none_or(|(s,_)|score<*s){best=Some((score,p));}}
+    }}
+    best.map(|(_,p)|p)
+}
+
+fn nearest_safe_center(profile:&SliceProfile,target:[f64;2],clearance:f64,thickness:f64,hole_diameter:f64)->Option<[f64;2]>{
+    let mut step=(thickness.min(hole_diameter)/4.0).max(0.25);
+    let (nx,ny)=loop{let nx=((profile.max_x-profile.min_x)/step).ceil() as usize+1;let ny=((profile.max_y-profile.min_y)/step).ceil() as usize+1;if nx.saturating_mul(ny)<=30000{break(nx,ny);}step*=1.5;};
+    let mut best:Option<(f64,[f64;2])>=None;
+    for iy in 0..ny{for ix in 0..nx{
+        let p=[profile.min_x+ix as f64*step,profile.min_y+iy as f64*step];
+        if !profile_contains(profile,p,clearance){continue;}
+        let distance=distance2(p,target);
+        if best.as_ref().is_none_or(|(score,_)|distance<*score){best=Some((distance,p));}
+    }}
+    best.map(|(_,p)|p)
+}
+
+fn dowel_warning(unconnected:&[usize])->String{
+    if unconnected.is_empty(){String::new()}else{format!("No safe dowel location with 1× material-thickness edge clearance was found for slice(s): {}. Those slices were kept and highlighted red in preview.",unconnected.iter().map(|i|(i+1).to_string()).collect::<Vec<_>>().join(", "))}
+}
+
+fn profile_segments(part: &DxfPart) -> Result<SliceProfile, PluginError> {
+    let mut segments=Vec::new();
+    for entity in &part.entities {
+        let val=|code| entity.pairs.iter().find(|p|p.0==code).and_then(|p|p.1.parse::<f64>().ok());
+        match entity.kind.as_str() {
+            "LINE" => segments.push(BoundarySegment{a:[val(10).unwrap_or(0.0),val(20).unwrap_or(0.0)],b:[val(11).unwrap_or(0.0),val(21).unwrap_or(0.0)]}),
+            "LWPOLYLINE" => { let mut pts=Vec::new(); let mut i=0; while i<entity.pairs.len(){ if entity.pairs[i].0==10 && i+1<entity.pairs.len() && entity.pairs[i+1].0==20 { pts.push([entity.pairs[i].1.parse().unwrap_or(0.0),entity.pairs[i+1].1.parse().unwrap_or(0.0)]);i+=2;}else{i+=1;} } for pair in pts.windows(2){segments.push(BoundarySegment{a:pair[0],b:pair[1]});} if entity.pairs.iter().any(|p|p.0==70 && p.1.parse::<i32>().unwrap_or(0)&1==1) && pts.len()>2 {segments.push(BoundarySegment{a:*pts.last().unwrap(),b:pts[0]});} },
+            "CIRCLE" | "ARC" => {let cx=val(10).unwrap_or(0.0);let cy=val(20).unwrap_or(0.0);let r=val(40).unwrap_or(0.0).abs();let start=if entity.kind=="ARC"{val(50).unwrap_or(0.0)}else{0.0};let end=if entity.kind=="ARC"{val(51).unwrap_or(360.0)}else{360.0};let sweep=(end-start).rem_euclid(360.0);let n=((sweep/5.0).ceil() as usize).max(1);let mut last=None;for i in 0..=n{let a=(start+sweep*i as f64/n as f64).to_radians();let now=[cx+r*a.cos(),cy+r*a.sin()];if let Some(prev)=last{segments.push(BoundarySegment{a:prev,b:now});}last=Some(now);} },
+            other => return Err(PluginError::Unsupported(format!("Dowel placement does not support DXF entity {other}")))
+        }
+    }
+    if segments.is_empty(){return Err(PluginError::Unsupported("Slice outline contains no usable boundary geometry".into()));}
+    Ok(SliceProfile{segments,min_x:part.min_x,min_y:part.min_y,max_x:part.max_x,max_y:part.max_y})
+}
+
+fn profile_contains(profile:&SliceProfile,p:[f64;2],clearance:f64)->bool {
+    if p[0]<profile.min_x+clearance || p[0]>profile.max_x-clearance || p[1]<profile.min_y+clearance || p[1]>profile.max_y-clearance {return false;}
+    let mut inside=false; let mut distance=f64::INFINITY;
+    for s in &profile.segments { let (x1,y1)=(s.a[0],s.a[1]);let(x2,y2)=(s.b[0],s.b[1]); if (y1>p[1])!=(y2>p[1]) && p[0]<(x2-x1)*(p[1]-y1)/(y2-y1)+x1 {inside=!inside;} let dx=x2-x1;let dy=y2-y1;let t=(((p[0]-x1)*dx+(p[1]-y1)*dy)/(dx*dx+dy*dy).max(1e-20)).clamp(0.0,1.0);distance=distance.min(((p[0]-x1-dx*t).powi(2)+(p[1]-y1-dy*t).powi(2)).sqrt()); }
+    inside && distance+1e-6>=clearance
+}
+
+fn cut_dowel_holes(plans:&[DowelPlan],slices:&[SliceBody],normal:[f64;3],axes:([f64;3],[f64;3]),axis_low:f64,axis_high:f64,diameter:f64,sketches:&mut Vec<String>,generated_features:&mut Vec<String>)->Result<(),PluginError>{
+    for (n,plan) in plans.iter().enumerate(){
+        if plan.slice_indices.is_empty(){continue;}
+        let start=axis_low-1.0;let end=axis_high+1.0;
+        let origin=[normal[0]*start,normal[1]*start,normal[2]*start];let name=format!("Dowel Hole {:03}",n+1);
+        run_json("sketch.create",json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":name}))?;
+        if let Err(error)=run_json("sketch.circle.center",json!({"sketch":name,"center":plan.center,"diameter":diameter})){
+            let _=commands::run("sketch.cancel","{}");return Err(error);
+        }
+        let targets:Vec<String>=plan.slice_indices.iter().flat_map(|i|slices[*i].names.clone()).collect();
+        let cut_name=format!("Dowel Hole Cut {:03}",n+1);
+        if let Err(error)=run_json("solid.extrude",json!({"sketch":name,"profiles":"all","distance":end-start,"direction":"positive","operation":"cut","targets":targets,"name":cut_name})){
+            let _=commands::run("sketch.cancel","{}");return Err(error);
+        }
+        // Extrude commits and closes the sketch. Cancelling here fails because
+        // SolidCraft no longer has an active sketch to cancel.
+        sketches.push(name);
+        generated_features.push(cut_name);
     }
     Ok(())
 }
@@ -555,20 +744,6 @@ fn run_json(command: &str, args: Value) -> Result<Value, PluginError> {
     serde_json::from_str(&reply).map_err(|e| invalid("solidcraft", format!("{command} returned invalid JSON: {e}")))
 }
 
-fn find_dxf(value: &Value) -> Option<&str> {
-    if let Some(text) = value.as_str() {
-        if text.contains("SECTION") && text.contains("ENTITIES") { return Some(text); }
-    }
-    for key in ["dxf", "text", "content", "result"] {
-        if let Some(found) = value.get(key).and_then(find_dxf) { return Some(found); }
-    }
-    None
-}
-
-fn has_dxf_entities(text: &str) -> bool {
-    text.lines().zip(text.lines().skip(1)).any(|(a, b)| a.trim() == "0" && matches!(b.trim(), "LINE" | "ARC" | "CIRCLE" | "LWPOLYLINE"))
-}
-
 fn bbox(body: &Value) -> Result<([f64; 3], [f64; 3]), PluginError> {
     let box_value = body.get("bbox").ok_or_else(|| invalid("body", "body has no bounding box"))?;
     let min = vec3(box_value.get("min").ok_or_else(|| invalid("body", "bounding box has no minimum"))?)?;
@@ -620,7 +795,7 @@ fn slice_direction_2(params: &Value) -> Result<[f64; 3], PluginError> {
 fn euler_direction(params: &Value, x: &str, y: &str, z: &str) -> Result<[f64; 3], PluginError> {
     let rx = number(params, x, if x == "set2_rotation_x_deg" { 90.0 } else { 0.0 })?.to_radians();
     let ry = number(params, y, 0.0)?.to_radians();
-    let rz = number(params, z, 0.0)?.to_radians();
+    let rz = number(params, z, if z == "rotation_z_deg" { 90.0 } else { 0.0 })?.to_radians();
     let (sx, cx) = rx.sin_cos();
     let (sy, cy) = ry.sin_cos();
     let (sz, cz) = rz.sin_cos();
