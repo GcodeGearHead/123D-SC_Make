@@ -1,13 +1,13 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.6.13",
+  "version": "0.6.14",
   "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],
   "runtime": {
     "module": "plugin.wasm",
-    "commands": ["document.inspect", "plugin.preview", "sketch.create", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.circle.center", "sketch.cancel", "solid.extrude", "selection.delete", "browser.visibility", "appearance.assign", "view.fit", "component.create", "component.move_features"],
+    "commands": ["document.inspect", "model.mesh", "component.list", "plugin.preview", "sketch.create", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.circle.center", "sketch.cancel", "solid.extrude", "selection.delete", "browser.visibility", "appearance.assign", "view.fit", "component.create", "component.move_features"],
     "entries": [{
       "name": "stack",
       "effect": "edit",
@@ -54,6 +54,6 @@
     "permissions": {
       "files": [{"name": "exports", "write": true}]
     },
-    "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 5000}
+    "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 256}
   }
 }

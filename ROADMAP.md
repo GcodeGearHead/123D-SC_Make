@@ -1,10 +1,11 @@
 # Roadmap
 
-## Available in 0.6.13
+## Available in 0.6.14
 
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
 - Preview disconnected section islands as separate bodies.
+- Transform mesh vertices into world coordinates before prechecking slice intersections; skip empty layers and nudge planes away from mesh vertices/edges (0.6.14).
 - Report empty and invalid sections; flag potentially thin profiles using a conservative projected bounding-box estimate. Omit numbered slices independently in either active direction.
 - Optionally add kerf-compensated round dowel holes to the first slice set when the second set is off. The planner seeks two spaced holes per island and shared indexing locations across neighboring slices; islands that cannot meet those conditions are retained, highlighted, and named in warnings.
 - Nest profiles using bounding rectangles, with 90-degree rotation, part spacing, and margins. Stock dimensions start at 400 mm and grow to fit the largest part.
@@ -25,7 +26,7 @@
 ## Next Planned Feature Timeline
 
 > [!NOTE]
-> The completed items below are based on the 0.6.13 package manifest and its matching implementation. Keep the package, README, and this roadmap in sync for each release.
+> The completed items below track package manifests and matching implementations. Keep the package, README, and this roadmap in sync for each release.
 
 ### Step-by-step implementation checklist for 123D Make parity
 
@@ -35,6 +36,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 - [x] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
 - [x] Avoid a redundant `sketch.loose_ends.tie` host call when a fitted section profile is already tied (included in 0.6.13).
+- [x] Transform mesh prechecks from component-local into world coordinates so moved/scaled components do not pass empty planes to section fitting (0.6.14).
 - [ ] Further reduce host calls through broader geometry batching, reuse of section/profile results, and avoiding repeated inspection of unchanged geometry.
 - [ ] Verify preview cleanup after success, cancellation, and errors, including repeated preview runs.
 - [ ] Validate one and two slice directions across the reference designs at practical slice counts within the 5,000-call budget.

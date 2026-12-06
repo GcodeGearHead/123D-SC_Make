@@ -8,10 +8,10 @@ These designs are small, repeatable inputs for checking stacked-slice preview, s
 |---|---|---|
 | Box | `box_reference.json`, `.sc`, `.step` | Closed 100 × 80 × 60 mm box; volume 480,000 mm³. |
 | Sloped prism | `sloped_reference.json`, `.sc`, `.step` | Closed 100 × 80 mm sloped profile extruded 40 mm; volume 240,000 mm³. |
-| Concave U prism | `concave_reference.json`, `.sc`, `.step` | Closed 100 × 80 mm U profile with a 40 × 40 mm notch, extruded 40 mm; volume 256,000 mm³. |
+| Concave U prism | `concave_reference.json`, `.sc`, `.step` | 100 × 80 × 40 mm prism with a Ø60 mm semicircular notch open at one side; volume 263,451 mm³. The notch is cut by a cylinder centred on the top edge, giving the concavity a true curved wall. |
 | Small profile gap mesh | `mesh_profile_gap.json`, `.sc`, `.obj` | 80 mm cube mesh with one intentionally offset side-face seam. At z = 40 mm the section has a 0.05 mm gap, within the plugin's 0.2 mm endpoint-repair tolerance. The mesh is intentionally open and is not suitable for volume or watertightness checks. |
 
-The solid models were measured after building. Their sketches are fully constrained, and each design contains one body so the plugin can use its default body selection. The mesh design's single mesh body is named `Mesh_Profile_Gap_Reference`.
+The solid models were measured after building, and each design contains one body so the plugin can use its default body selection. The sloped prism sketch is fully constrained. The mesh design's single mesh body is named `Mesh_Profile_Gap_Reference`.
 
 To regenerate from the repository root:
 

@@ -12,7 +12,7 @@
 
 ## Project status
 
-Version 0.6.13 provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
+Version 0.6.14 provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
 
 See [ROADMAP.md](ROADMAP.md) for planned work.
 
@@ -20,15 +20,16 @@ See [ROADMAP.md](ROADMAP.md) for planned work.
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.13 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.14 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
-3. Set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it. The CLI's default ceiling is 256.
+3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
 
 ## What it does
 
 - Slices a selected solid or mesh into material-thickness slabs. The optional second direction has independent count/spacing and Euler rotation settings; the first set defaults to 90° about world Z and the second to 90° about world X.
 - Calculates automatic spacing from the body's projected extent and shows the maximum possible slice count. Spacing cannot be less than the material thickness.
 - Previews disconnected cross-section islands as separate bodies.
+- Transforms mesh vertices from component-local into world coordinates before checking intersections; skips layers that miss the model and nudges planes slightly when they coincide with mesh vertices or edges.
 - Reports empty and invalid sections and flags slices whose projected profile span is thinner than the material thickness. Thinness uses a conservative estimate from each generated slab's bounding box and is a warning, not a full structural or manufacturability check. Enter 1-based slice numbers or ranges to omit independently in each active direction, for example `2,5-7`.
 - Optionally adds kerf-compensated round dowel holes to the first slice set when the second set is disabled. It plans two spaced holes per island where geometry allows, looks for shared indexing holes across neighboring slices, and keeps and highlights islands that cannot meet those conditions.
 - Packs slice profiles using bounding rectangles, permits 90-degree rotation, and observes part spacing and sheet margins. Stock size starts at 400 mm and expands as needed to fit the largest part.
@@ -73,7 +74,13 @@ solidcraft-cli plugin check dist\stacked-slice.zip
 
 The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
 
-The manifest requests 5,000 host calls. If the CLI check reports that its default 256-call ceiling is too low, set `max_host_calls` to `5000` in the CLI plugin-limits file and pass it with `--plugin-limits`.
+Run the plugin regressions against the package folder after building:
+
+```powershell
+solidcraft-cli plugin test dist\stacked-slice --require-cases
+```
+
+The cases cover the reported cat angles, both slice sets, and the curved concave reference. The package requests the CLI's standard 256 host calls.
 
 ## License
 
