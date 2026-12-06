@@ -34,7 +34,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 #### Phase 1 — Stabilize slicing and preview
 
 - [x] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
-- [ ] Reduce host calls by batching geometry operations, reusing section/profile results, and avoiding repeated inspection of unchanged geometry.
+- [x] Avoid a redundant `sketch.loose_ends.tie` host call when a fitted section profile is already tied (included in 0.6.13).
+- [ ] Further reduce host calls through broader geometry batching, reuse of section/profile results, and avoiding repeated inspection of unchanged geometry.
 - [ ] Verify preview cleanup after success, cancellation, and errors, including repeated preview runs.
 - [ ] Validate one and two slice directions across the reference designs at practical slice counts within the 5,000-call budget.
 - [x] Report empty and invalid sections, flag potentially thin profiles using a conservative bounding-box estimate, and allow individual slices to be omitted by 1-based number or range per direction.
@@ -107,6 +108,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Three independently selectable DXF output modes, DXF layers, part/assembly labels, and combined-DXF sheet mapping (0.6.13).
 - [x] 400 mm minimum stock dimensions with automatic fit expansion and 90-degree rectangle packing (0.6.13).
 - [x] Per-direction slice omission by 1-based numbers/ranges, plus empty/invalid-section reporting and estimated thin-profile warnings (0.6.13).
+- [x] Skip the no-op endpoint-tie command for already-tied section profiles to reduce host calls (0.6.13).
 
 
 # Original 123D Make goals and current status
