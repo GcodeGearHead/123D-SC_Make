@@ -1,148 +1,139 @@
 # Roadmap
 
-## Available in 0.6.6
+## Available in 0.6.13
 
-- Slice solids and meshes into material-thickness slabs.
-- Set count or spacing and Euler direction for each of two independent slice sets.
-- Preview the generated slabs in SolidCraft.
-- Nest cross-section profiles on user-sized sheets and export DXF files.
-- Optionally add kerf-compensated round dowel holes to the first slice set, with safe-placement checks and warnings.
+- Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
+- Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
+- Preview disconnected section islands as separate bodies.
+- Optionally add kerf-compensated round dowel holes to the first slice set when the second set is off. The planner seeks two spaced holes per island and shared indexing locations across neighboring slices; islands that cannot meet those conditions are retained, highlighted, and named in warnings.
+- Nest profiles using bounding rectangles, with 90-degree rotation, part spacing, and margins. Stock dimensions start at 400 mm and grow to fit the largest part.
+- Independently enable per-sheet DXFs, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
+- Export outlines, openings and dowel holes, and non-cutting guides on separate color-coded layers. Add part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
+- Move generated slice and dowel features into a `Stacked Slice Output` component within the feature tree while preserving world positions.
 
-## Warnings
+## Current limits
 
-| :zap:        Risky setup going on here!  |
-|:----------------------------|
-|Automatic slot cutting is intentionally disabled in 0.6.6. The optional second direction currently creates a separate slice set; it does not notch or interlock the two sets. Dowel holes are a separate optional feature and are available only when the second slice set is off.|
+| Area | Current limitation |
+|---|---|
+| Interlocking | Half-lap slots between slice directions are not implemented. Dowel holes are a separate option and only work with the second direction disabled. |
+| Nesting | Packing uses conservative bounding rectangles; there is no 2D sheet preview or material-utilization report. |
+| Assembly | DXF labels and mapping are available, but there is no animated, step-by-step 3D assembly guide. |
+| Construction modes | Radial slicing, curved slicing, folded panels, and angled 3D slices are not implemented. |
+| Export | PDF/EPS and sliced STL/OBJ export are not implemented. |
 
 ## Next Planned Feature Timeline
 
 > [!NOTE]
-> This roadmap lists the work needed from contributors.
+> The completed items below are based on the 0.6.13 package manifest and its matching implementation. Keep the package, README, and this roadmap in sync for each release.
 
-- Add pre-slice mesh repair options such as hollowing, thickening, and shrinkwrapping.
-- Improve profile-aware sheet nesting and layout previews.
-- Extend dowel connections with other profiles, such as triangular, square, or rectangular pins.
-- Add assembly labels that should order of stacking to build model and a sheet-to-model guide.
-  - The Naming convention should follow assembly steps. Fro example A-1, A-2 etc.
-  - If there are sub assemblies with parts that make sense denote it A-1.1, A-1.2 etc
-- Explore other slicing patterns, including radial and curved slices.
-- Revisit interlocking slot cuts.
-  - The slotting needs to initially model 50% slot on each interfacing slice.
-  - The slot needs to be aware of top-down laser cutting direction and evaluate the greater cut profile to ensure the angle fitment works.
-  - Ensure slots are never thinner than one material thickness.
-- Add UI control to click and drag the slice direction instead of angle field inout
+### Step-by-step implementation checklist for 123D Make parity
 
-### 🎯 Step-by-step implementation checklist for 123D Make parity
+Keep the current workflow stable while new algorithms are developed behind separate options. A feature is complete only after its preview, export, and assembly behavior have been checked.
 
-Treat each phase as a release gate. Keep the current 0.6.6 workflow stable while new algorithms are developed behind separate options; only enable a feature by default after its preview, export, and assembly behavior have been checked.
-
-#### Phase 1 — Stabilize the slice and preview foundation
+#### Phase 1 — Stabilize slicing and preview
 
 - [ ] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
 - [ ] Reduce host calls by batching geometry operations, reusing section/profile results, and avoiding repeated inspection of unchanged geometry.
-- [ ] Verify that preview cleanup works after success, cancellation, and errors, and that running a preview repeatedly does not leave duplicate geometry.
-- [ ] Confirm one and two independent slice directions work across the reference designs at practical slice counts within the configured host-call budget.
-- [ ] Show clear diagnostics for invalid or empty sections and for slices too small to manufacture; let users omit individual problem slices.
+- [ ] Verify preview cleanup after success, cancellation, and errors, including repeated preview runs.
+- [ ] Validate one and two slice directions across the reference designs at practical slice counts within the 5,000-call budget.
+- [ ] Add general diagnostics for invalid/empty sections and unmanufacturable thin slices; allow individual slices to be omitted.
 
-#### Phase 2 — Complete model and material setup
+#### Phase 2 — Model and material setup
 
-- [ ] Use SolidCraft's existing import and body-selection workflows, and clearly identify the selected body and its units in the plugin.
-- [ ] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits changing the selected body's size safely.
-- [ ] Add reusable stock-sheet presets alongside custom sheet width, height, material thickness, and edge margin.
-- [ ] Add kerf and fit-tolerance settings with documented units and define which operations apply them; preserve zero-compensation behavior for ordinary stacked-slice outlines.
-- [ ] If the host exposes suitable mesh tools, offer simplification and repair settings or link to those tools rather than duplicating them in the plugin.
+- [x] Use SolidCraft solid/mesh bodies and allow a body name when a design contains multiple bodies.
+- [x] Accept custom sheet dimensions and margins; start at 400 mm minimum and expand the sheet to fit the largest part.
+- [x] Apply kerf compensation to dowel-hole diameter.
+- [ ] Add reusable stock-sheet presets and material-thickness profiles.
+- [ ] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
+- [ ] Add general kerf/fit-tolerance controls for future joints, and document where compensation is applied.
+- [ ] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
 
-#### Phase 3 — Finish stacked-slice controls
+#### Phase 3 — Slice controls
 
-- [ ] Add a viewport slice-plane gizmo when SolidCraft supports draggable plugin controls; keep numeric Euler controls as the precise fallback.
-- [ ] Make distribution, direction, spacing/count, and slice inclusion editable independently for each slice set.
-- [ ] Preview slice order and identify thin, disconnected, or unsupported parts before export.
-- [ ] Verify that a change to one slice set does not alter the other set's direction, spacing, preview, or export.
+- [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional.
+- [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
+- [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
+- [ ] Add a draggable slice-plane gizmo if SolidCraft supports it; retain numeric Euler controls.
+- [ ] Allow users to include or omit individual slices and inspect slice order before export.
+- [ ] Add general diagnostics for thin or unsupported slices beyond dowel-placement warnings.
 
-#### Phase 4 — Improve nesting and 2D production files
+#### Phase 4 — Nesting and 2D production files
 
-- [ ] Improve sheet packing to rotate parts when allowed, account for margins and part spacing, and report sheets used and material utilization.
-- [ ] Add a layout preview with per-sheet navigation and clear part identifiers.
-- [ ] Add optional part and assembly labels, separating engraving/marking paths from cut paths in export layers.
-- [ ] Verify DXF scale, units, closed outlines, layer names, and multi-sheet output in representative CAD and laser/CNC workflows.
-- [ ] Add PDF and EPS output only after their line, layer, and scale behavior has equivalent export checks.
+- [x] Pack bounding rectangles on custom sheets with margins, spacing, and 90-degree rotation.
+- [x] Grow undersized stock dimensions to fit the largest part plus margins.
+- [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
+- [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
+- [x] Add centered part and assembly labels, island subassembly suffixes, and a combined-DXF sheet-to-model map.
+- [ ] Implement contour-aware nesting, 2D layout preview, and material-utilization reporting.
+- [ ] Verify scale, units, closed outlines, layers, and output modes in representative CAD and laser/CAM software.
+- [ ] Add PDF/EPS output after equivalent export checks.
 
-#### Phase 5 — Add assembly guidance and diagnostics
+#### Phase 5 — Assembly guidance and diagnostics
 
-- [ ] Generate stable assembly identifiers from slice set and order (for example, A-1 and B-1), including subassembly identifiers when needed.
-- [ ] Show a sheet-to-model part map so each exported outline can be matched to its location in the finished model.
-- [ ] Add an ordered assembly guide or step preview that builds the model one part at a time and highlights the corresponding 2D part.
-- [ ] Detect and explain likely assembly issues, such as unsupported stacked pieces, ambiguous part labels, or interlocking parts that cannot slide into place.
+- [x] Generate stable identifiers such as `A-1`, `B-1`, and island suffixes such as `A-1.1`.
+- [x] Include sheet-to-model mapping and slice-axis direction in the combined DXF.
+- [x] Keep islands with unsafe/incomplete dowel layouts and name/highlight them in preview warnings.
+- [ ] Add an ordered 3D assembly guide or step preview that builds the model one part at a time.
+- [ ] Add general structural diagnostics for unsupported stacked pieces and ambiguous assembly beyond dowel checks.
 
-#### Phase 6 — Reintroduce interlocked slices safely
+#### Phase 6 — Interlocked slices
 
-- [ ] Specify the supported slice-set relationship and insertion direction before implementing cuts.
-- [ ] Calculate half-lap intersections from both sets and use the material thickness, kerf, and fit tolerance consistently.
-- [ ] Reject or flag slots that are too narrow, break an outline, leave an unmanufacturable sliver, or cannot be assembled from the chosen direction.
-- [ ] Add preview highlighting for each slot and its mating part; do not generate cut geometry when the fit or insertion test fails.
-- [ ] Validate interlocking on the reference designs, then enable it as an explicit option only after preview and exported DXFs match the validated geometry.
+- [ ] Specify supported slice-set relationships and insertion directions before implementing cuts.
+- [ ] Calculate half-lap intersections using material thickness, kerf, and fit tolerance.
+- [ ] Reject or flag slots that break outlines, create unmanufacturable slivers, or cannot slide into place.
+- [ ] Highlight each slot and mating part in preview; do not generate invalid cuts.
+- [ ] Validate on reference designs before exposing slot cutting as an explicit option.
 
-#### Phase 7 — Add the other 123D Make construction modes
+#### Phase 7 — Other 123D Make construction modes
 
-- [ ] Implement radial slices with configurable axis, rib count, ring spacing, and intersections; preview and validate assembly order.
-- [ ] Implement curved slices with a controllable path or spine, then verify spacing, section continuity, and manufacturable outlines along the path.
-- [ ] Implement folded panels by generating low-poly panel nets, user-editable seams, fold lines, and selectable joining tabs.
-- [ ] Implement 3D slices with chamfered or angled edges, and check that the resulting parts still fit the selected stock thickness and export correctly.
-- [ ] Keep each construction mode independently selectable and report unsupported or non-manifold input conditions before generation.
+- [ ] Implement radial slices with a configurable axis, rib count, ring spacing, and validated assembly order.
+- [ ] Implement curved slices along a controllable path or spine; validate section continuity and manufacturable outlines.
+- [ ] Implement folded panels with editable seams, fold lines, and joining tabs.
+- [ ] Implement angled 3D slices and validate stock thickness and export geometry.
+- [ ] Keep each mode independently selectable and report unsupported or non-manifold input.
 
-#### Phase 8 — Close the parity and release checklist
+#### Phase 8 — Parity and release review
 
-- [ ] Compare every implemented mode against the corresponding 123D Make behavior and record any intentional differences or SolidCraft limitations.
-- [ ] Verify metric and inch input/output behavior, stock presets, kerf/tolerance, preview cleanup, labels, assembly steps, and all export formats.
-- [ ] Confirm the plugin stays responsive and within its host-call budget on small, typical, and large reference designs.
-- [ ] Update screenshots, installation steps, known limitations, and the feature checklist for each tagged release.
+- [ ] Compare implemented modes against 123D Make behavior and document intentional differences or host limitations.
+- [ ] Review remaining unit support, material profiles, kerf/tolerance, preview cleanup, assembly steps, and export formats.
+- [ ] Confirm responsiveness and host-call use on small, typical, and large reference designs.
+- [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
 ## Completed
 
-- [x] Single-direction stacked slicing, preview, and DXF export (0.5.0).
-- [x] Two independent slice directions (0.5.0).
-- [x] Optional round dowel-hole connections on the first slice set, with kerf compensation and safe-placement warnings (0.6.6).
+- [x] Single- and two-direction stacked slicing, preview, and DXF export (0.5.0).
+- [x] Optional kerf-compensated, round dowel-hole connections with per-island placement, adjacent-slice indexing, and safety warnings (0.6.6–0.6.13).
+- [x] Three independently selectable DXF output modes, DXF layers, part/assembly labels, and combined-DXF sheet mapping (0.6.13).
+- [x] 400 mm minimum stock dimensions with automatic fit expansion and 90-degree rectangle packing (0.6.13).
 
 
-# High Level Goals from Original
+# Original 123D Make goals and current status
 
-1. Model Import & Mesh Preparation
+Status is noted inline. SolidCraft handles model import; this plugin starts from a selected SolidCraft body.
 
-• 3D File Importing. Support for loading standard 3D mesh formats, primarily .STL and .OBJ, as well as a built-in library of basic starter models.
-• Physical Scaling. Controls to set the real-world dimensions (height, width, depth) of the final assembled object in millimeters or inches, either uniformly or per axis.
-• Mesh Simplification & Optimization. A "Model Complexity" or facet-reduction slider (e.g., Rough vs. Fine) to reduce polygon counts, which is especially critical for calculating flat surfaces in folded paper models.
-• Form Modification. Tools to Hollow out the interior of a solid mesh (to save material and weight), Thicken thin walls, or apply a Shrinkwrap effect to close gaps and simplify geometry.
+1. **Model import and mesh preparation**
+   - **Host-provided:** Import STL/OBJ using SolidCraft, then select the body in the plugin.
+   - **Planned:** Scale the final model uniformly or per axis.
+   - **Planned:** Mesh simplification and controls for hollowing, thickening, and shrinkwrapping, where SolidCraft supports them.
 
-2. Manufacturing & Material Settings
+2. **Manufacturing and material settings**
+   - **Partial:** Custom stock dimensions, margins, spacing, and automatic minimum fit are available; reusable stock presets are not.
+   - **Partial:** Kerf compensation is available for dowel-hole diameter. General joint/slot tolerance compensation is not implemented.
 
-• Stock Sheet Profiles. A preset manager and custom input fields for raw material dimensions (length, width, and exact thickness) to dictate how 2D parts are nested.
-• Kerf & Tolerance Compensation. Slot Offset and Tool Diameter settings to widen or narrow interlocking notches. This accounts for material vaporized by a laser beam or removed by a CNC router bit so pieces fit together tightly.
+3. **Slicing and construction algorithms**
+   - **Complete:** Stacked slices with two independently configured directions.
+   - **Planned:** Interlocked half-lap slices, curved slices, radial slices, folded panels, and angled 3D slices.
 
-3. Slicing & Construction Algorithms
+4. **Slice manipulation and structural analysis**
+   - **Partial:** Numeric Euler controls, count/spacing settings, and preview are available. A draggable viewport gizmo and individual slice editing are not.
+   - **Partial:** Round dowel holes are planned per disconnected island for the first slice set only. Safe placement and neighboring-slice indexing are checked; alternate pin shapes and support while the second direction is enabled are not implemented.
+   - **Partial:** Dowel placement failures name and highlight affected islands. General support/assembly diagnostics are not implemented.
+   - **Planned:** Folded-panel seam editing and additional joint types.
 
-The core engine of the software requires six distinct algorithms to convert a 3D volume into 2D parts:
-• Stacked Slices. Slices the model into parallel, topographical layers based on material thickness that are glued on top of one another.
-• Interlocked Slices. Generates two perpendicular grids of intersecting ribs with automated notches that slot together like a 3D puzzle.
-• Curve. Slices the model along non-parallel planes that follow a user-defined curved path or spine.
-• Radial Slices. Generates interlocking vertical ribs that fan outward from a central axis, paired with horizontal circular rings.
-• Folded Panels. Unfolds a low-poly mesh into flat, contiguous 2D nets (papercraft style) with automated fold lines and assembly tabs.
-• 3D Slices. A hybrid preview mode that generates stacked slices with chamfered/angled edges to match the original 3D contour rather than stepping sharply.
+5. **2D nesting and assembly visualization**
+   - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Contour-aware packing, 2D sheet preview, and material-utilization reporting are not.
+   - **Complete:** DXF part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
+   - **Planned:** Animated, ordered 3D assembly steps.
 
-4. Slice Manipulation & Structural Analysis
-
-• Slice Direction & Distribution. Interactive 3D gizmos to rotate the slicing planes and controls to adjust slice spacing by exact distance or total slice count.
-• Individual Slice Editing. Tools to manually select, move, or delete problematic individual slices (such as tiny, fragile slivers at the edges of a model).
-• Alignment Dowels. Automated placement of internal registration holes through stacked layers (with customizable shape, diameter, and position) so builders can align pieces using wooden dowels or pins during gluing.
-• Seam & Joint Controls (Folded Panels). Tools to manually add or remove cut seams on a 3D mesh to control how panels unfold, alongside selectable Joint Types (e.g., tongue-and-groove, glue tabs, or rivet holes).
-• Error Highlighting. Real-time visual diagnostics that color-code structural flaws—such as blue highlights for floating/unsupported stacked pieces and red highlights for interlocking slices that cannot physically slide together or have broken notches.
-
-5. 2D Nesting & Assembly Visualization
-
-• Automated 2D Nesting. A layout engine that packs all generated 2D shapes onto virtual representations of the user's material sheets to minimize waste.
-• Part Labeling. Automatic engraving/etching labels (e.g., X-1, Y-4) placed on each 2D part and its corresponding slot so the user knows where each piece goes.
-• Interactive Assembly Steps. A step-by-step animated timeline slider that builds the model piece-by-piece in the 3D viewport, highlighting each active part on the 2D sheet simultaneously.
-
-6. Vector & 3D Export
-
-• 2D Vector Export. Exporting nested cutting sheets as .PDF, .EPS, or .DXF files. Exports must separate cut lines and engraving/label lines by color (e.g., blue for outer cuts, red for etched labels) so laser cutters and CNC software can assign different power/speed settings.
-• 3D Mesh Export. Exporting the sliced/faceted geometry back out as an .STL or .OBJ file for 3D printing or rendering.
+6. **Vector and 3D export**
+   - **Complete:** DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. PDF/EPS export is not implemented.

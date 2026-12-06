@@ -12,7 +12,7 @@
 
 ## Project status
 
-Version 0.6.6 provides stacked slices, preview, DXF export, and optional round dowel holes for the first slice set. Slot cutting remains disabled. Curved and radial slicing, folded panels, sheet-to-model assembly guidance, and contour-aware nesting are future work.
+Version 0.6.13 provides independent stacked-slice sets, optional dowel-hole connections, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
 
 See [ROADMAP.md](ROADMAP.md) for planned work.
 
@@ -20,20 +20,26 @@ See [ROADMAP.md](ROADMAP.md) for planned work.
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.6 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.13 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
 3. Set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it. The CLI's default ceiling is 256.
 
 ## What it does
 
-- Slices a selected solid or mesh into symmetric slabs at the chosen material thickness.
-- Offers a first slice set and an optional second set. Each has its own count or spacing and its own Euler rotation.
-- Optionally adds kerf-compensated round dowel holes to the first slice set when the second set is disabled. It keeps slices with no safe hole location and warns about them.
-- Shows the active slice sets in a 3D preview.
-- Exports the resulting profiles as individual DXFs, one multi-layout DXF, or a ZIP of per-sheet DXFs.
-- Packs profiles onto user-sized sheets with configurable margins and spacing.
+- Slices a selected solid or mesh into material-thickness slabs. The optional second direction has independent count/spacing and Euler rotation settings; the first set defaults to 90° about world Z and the second to 90° about world X.
+- Calculates automatic spacing from the body's projected extent and shows the maximum possible slice count. Spacing cannot be less than the material thickness.
+- Previews disconnected cross-section islands as separate bodies.
+- Optionally adds kerf-compensated round dowel holes to the first slice set when the second set is disabled. It plans two spaced holes per island where geometry allows, looks for shared indexing holes across neighboring slices, and keeps and highlights islands that cannot meet those conditions.
+- Packs slice profiles using bounding rectangles, permits 90-degree rotation, and observes part spacing and sheet margins. Stock size starts at 400 mm and expands as needed to fit the largest part.
+- Independently enables three export modes by default: separate DXFs per sheet, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
+- Writes outlines on the red `OUTLINE` layer, openings and dowel holes on the blue `HOLES` layer, and non-cutting labels on `GUIDE`. Labels use assembly identifiers such as `A-1`, `B-1`, and island suffixes such as `A-1.1`; the combined DXF includes a sheet-to-model map.
+- Moves generated slice and dowel features into a `Stacked Slice Output` component while preserving their world positions.
 
-**Slot cutting is disabled in this stable release.** The two directions are sliced independently; they are not automatically notched or interlocked.
+**Half-lap slot cutting is not included.** The two directions are sliced independently; they are not automatically notched or interlocked. Dowel holes are a separate option and are available only when the second slice set is disabled.
+
+## Current limits
+
+Nesting uses conservative part bounding rectangles rather than contour-aware packing. The plugin does not preview the 2D sheet layout, report material utilization, or provide animated assembly steps. PDF/EPS and sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices are not implemented.
 
 ![SolidCraft plugin preview](assets/images/App_Preview.png)
 
@@ -66,6 +72,12 @@ solidcraft-cli plugin check dist\stacked-slice.zip
 
 The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
 
+The manifest requests 5,000 host calls. If the CLI check reports that its default 256-call ceiling is too low, set `max_host_calls` to `5000` in the CLI plugin-limits file and pass it with `--plugin-limits`.
+
 ## License
 
 [LICENSE](LICENSE) for the MIT license.
+
+## Test model attribution
+
+`assets/test_files/Low_Poly_Cat.stl` is a noncommercial test/reference model under CC BY-NC 4.0. See its [attribution and license details](assets/test_files/README.md). It is not covered by the repository's MIT license and is not included in the plugin ZIP.

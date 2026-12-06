@@ -1,7 +1,7 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.6.6",
+  "version": "0.6.13",
   "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],
@@ -29,7 +29,7 @@
           "rotation_z_deg": {"type": "number", "title": "Slice rotation Z", "default": 90, "unit": "deg"},
           "connect_slices": {"type": "boolean", "title": "Connect slices with dowel holes", "default": false, "x-solidcraft-section": "Dowel connection"},
           "kerf_mm": {"type": "number", "title": "Laser kerf", "default": 0.05, "minimum": 0, "unit": "mm", "x-solidcraft-section": "Dowel connection"},
-          "rod_diameter_mm": {"type": "number", "title": "Dowel diameter", "description": "Preview keeps every slice; unreachable slices are highlighted red and listed in the warning.", "default": 3, "minimum": 0.1, "unit": "mm", "x-solidcraft-section": "Dowel connection"},
+          "rod_diameter_mm": {"type": "number", "title": "Dowel diameter", "description": "Each disconnected section island gets two separated holes when its geometry allows; islands that cannot meet the two-hole or shared-index requirements are highlighted red and listed in the warning.", "default": 3, "minimum": 0.1, "unit": "mm", "x-solidcraft-section": "Dowel connection"},
           "set2_enabled": {"type": "boolean", "title": "Use second slice direction", "default": false, "x-solidcraft-section": "Second slice set"},
           "set2_distribution": {"type": "string", "title": "Slice distribution", "enum": ["spacing", "count"], "default": "spacing"},
           "set2_slice_count": {"type": "integer", "title": "Requested slice count", "default": 20, "minimum": 1},
@@ -41,7 +41,9 @@
           "sheet_width_mm": {"type": "number", "title": "Stock sheet width", "description": "Minimum 400 mm. Run increases this as needed to fit the largest slice plus both edge margins.", "default": 400, "minimum": 400, "unit": "mm", "x-solidcraft-section": "Stock sheet"},
           "sheet_height_mm": {"type": "number", "title": "Stock sheet height", "description": "Minimum 400 mm. Run increases this as needed to fit the largest slice plus both edge margins.", "default": 400, "minimum": 400, "unit": "mm"},
           "sheet_margin_mm": {"type": "number", "title": "Sheet edge margin", "default": 5, "minimum": 0, "unit": "mm"},
-          "export_mode": {"type": "string", "title": "DXF output", "enum": ["individual", "multi_layout", "zip"], "default": "individual", "x-solidcraft-section": "DXF output"},
+          "export_individual": {"type": "boolean", "title": "Separate DXF files", "description": "Export one DXF for each stock sheet.", "default": true, "x-solidcraft-section": "DXF output"},
+          "export_combined": {"type": "boolean", "title": "Combined DXF with all sheets", "description": "Export all sheets side by side in one model-space DXF.", "default": true},
+          "export_zip": {"type": "boolean", "title": "ZIP of separate DXFs", "description": "Export one ZIP containing a DXF for each stock sheet.", "default": true},
           "file_prefix": {"type": "string", "title": "Output file prefix", "default": "slice"}
         }
       },
