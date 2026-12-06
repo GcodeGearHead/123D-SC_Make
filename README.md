@@ -4,7 +4,7 @@
 
 **A stacked-slice plugin for SolidCraft**
 
-![123D-SC_Make banner](123D-SC_MAKE-Banner.png)
+![123D-SC_Make banner](assets/images/123D-SC_MAKE-Banner.png)
 
 </div>
 
@@ -28,7 +28,7 @@ The plugin's requested host-call budget is 5,000; set **Preferences → Plugins 
 
 **Slot cutting is disabled in this stable release.** The two directions are sliced independently; they are not automatically notched or interlocked.
 
-![SolidCraft plugin preview](App_Preview.png)
+![SolidCraft plugin preview](assets/images/App_Preview.png)
 
 ## Use the plugin
 
