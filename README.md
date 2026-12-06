@@ -12,9 +12,11 @@
 
 ## Download and install
 
-Download the ready-to-install [Stacked Slice DXF 0.5.0 package](dist/stacked-slice.zip). In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested file export permission.
+Download the ready-to-install [Stacked Slice DXF 0.5.0 package](dist/stacked-slice.zip). 
+In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested file export permission.
 
-SolidCraft 0.55.0 or later is required. The plugin's requested host-call budget is 5,000; set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it.
+SolidCraft 0.55.0 or later is required. 
+The plugin's requested host-call budget is 5,000; set **Preferences → Plugins → Max plugin host calls** to at least 5,000 before previewing or running it.
 
 ## What it does
 
