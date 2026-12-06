@@ -171,8 +171,14 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let mut generated_features = Vec::new();
     let mut slice_diagnostics = Vec::new();
     let capture_profiles = !preview || connect_slices;
-    let set1 = create_slice_set(body_name, &mesh, 1, direction1, axes1, &positions1, thickness, capture_profiles, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)?;
-    let set2 = if let Some(direction2) = direction2 { create_slice_set(body_name, &mesh, 2, direction2, axes2, &positions2, thickness, capture_profiles, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)? } else { Vec::new() };
+    let set1 = create_slice_set(body_name, &mesh, 1, direction1, axes1, &positions1, thickness, capture_profiles, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, None)?;
+    let set2 = if let Some(direction2) = direction2 {
+        // When both sets use the same oriented planes and stock thickness, a
+        // coincident slice is the same solid and section profile. Reuse that
+        // result instead of spending several host calls on duplicate geometry.
+        let reusable = (direction1 == direction2 && axes1 == axes2).then_some(set1.as_slice());
+        create_slice_set(body_name, &mesh, 2, direction2, axes2, &positions2, thickness, capture_profiles, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, reusable)?
+    } else { Vec::new() };
     if !set1.is_empty() || !set2.is_empty() {
         diagnose_thin_slices(&set1, &set2, axes1, axes2, thickness, &mut slice_diagnostics)?;
     }
@@ -482,7 +488,7 @@ fn projected_box_spans(min:[f64;3],max:[f64;3],axes:([f64;3],[f64;3]))->(f64,f64
     (high[0]-low[0],high[1]-low[1])
 }
 
-fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>) -> Result<Vec<SliceBody>,PluginError> {
+fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>, reusable: Option<&[SliceBody]>) -> Result<Vec<SliceBody>,PluginError> {
     let mut slices=Vec::new();
     for (i,offset) in positions.iter().enumerate() {
         let slice_number=i+1;
@@ -492,6 +498,12 @@ fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;
             continue;
         }
         let name=format!("Stack Set {set} Slice {:03}",i+1);
+        if let Some(existing) = reusable.and_then(|slices| slices.iter().find(|slice| slice.offset_mm == *offset)) {
+            let mut reused = existing.clone();
+            reused.slice_number = slice_number;
+            slices.push(reused);
+            continue;
+        }
         let safe_offset=avoid_mesh_vertex_plane(mesh,normal,*offset);
         if !mesh_plane_crosses_triangles(mesh,normal,safe_offset){
             diagnostics.push(SliceDiagnostic{set:set_label,slice_number,offset_mm:*offset,kind:"empty",detail:"The requested layer does not cross the model surface; empty slice skipped.".into()});

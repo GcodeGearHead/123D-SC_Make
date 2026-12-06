@@ -1,7 +1,7 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.6.14",
+  "version": "0.6.15",
   "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],

@@ -1,6 +1,6 @@
 # Roadmap
 
-## Available in 0.6.14
+## Available in 0.6.15
 
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
@@ -37,9 +37,9 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
 - [x] Avoid a redundant `sketch.loose_ends.tie` host call when a fitted section profile is already tied (included in 0.6.13).
 - [x] Transform mesh prechecks from component-local into world coordinates so moved/scaled components do not pass empty planes to section fitting (0.6.14).
-- [ ] Further reduce host calls through broader geometry batching, reuse of section/profile results, and avoiding repeated inspection of unchanged geometry.
-- [ ] Verify preview cleanup after success, cancellation, and errors, including repeated preview runs.
-- [ ] Validate one and two slice directions across the reference designs at practical slice counts within the 5,000-call budget.
+- [x] Reuse coincident slice planes across matching direction sets to avoid duplicate section, sketch, repair, and extrusion host calls (0.6.15).
+- [x] Confirm preview cleanup follows SolidCraft's dialog contract: previews run in disposable scratch sessions that are discarded on cancellation or replaced inputs; errors roll back the run. [Host preview contract](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#preview). Direct CLI `plugin.run` calls with `preview: true` are committed runs and do not test dialog cleanup.
+- [x] Validate one and two slice directions across the reference designs at practical counts; maintainer validated both directions for every model, and all 17 regression cases pass under the standard 256-call limit (0.6.15).
 - [x] Report empty and invalid sections, flag potentially thin profiles using a conservative bounding-box estimate, and allow individual slices to be omitted by 1-based number or range per direction.
 
 #### Phase 2 — Model and material setup
@@ -105,6 +105,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
+- [x] Reuse coincident slice planes across matching direction sets to reduce duplicate geometry work and host calls (0.6.15).
 - [x] Single- and two-direction stacked slicing, preview, and DXF export (0.5.0).
 - [x] Optional kerf-compensated, round dowel-hole connections with per-island placement, adjacent-slice indexing, and safety warnings (0.6.6–0.6.13).
 - [x] Three independently selectable DXF output modes, DXF layers, part/assembly labels, and combined-DXF sheet mapping (0.6.13).

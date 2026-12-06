@@ -12,7 +12,7 @@
 
 ## Project status
 
-Version 0.6.14 provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
+Version 0.6.15 provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, coincident-plane reuse, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
 
 See [ROADMAP.md](ROADMAP.md) for planned work.
 
@@ -20,7 +20,7 @@ See [ROADMAP.md](ROADMAP.md) for planned work.
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.14 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.15 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
 3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
 
@@ -80,7 +80,7 @@ Run the plugin regressions against the package folder after building:
 solidcraft-cli plugin test dist\stacked-slice --require-cases
 ```
 
-The cases cover the reported cat angles, both slice sets, and the curved concave reference. The package requests the CLI's standard 256 host calls.
+The cases cover the reported cat angles, both slice sets, the curved concave reference, and coincident-plane reuse. The package requests the CLI's standard 256 host calls.
 
 ## License
 
