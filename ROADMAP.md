@@ -5,6 +5,7 @@
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
 - Preview disconnected section islands as separate bodies.
+- Report empty and invalid sections; flag potentially thin profiles using a conservative projected bounding-box estimate. Omit numbered slices independently in either active direction.
 - Optionally add kerf-compensated round dowel holes to the first slice set when the second set is off. The planner seeks two spaced holes per island and shared indexing locations across neighboring slices; islands that cannot meet those conditions are retained, highlighted, and named in warnings.
 - Nest profiles using bounding rectangles, with 90-degree rotation, part spacing, and margins. Stock dimensions start at 400 mm and grow to fit the largest part.
 - Independently enable per-sheet DXFs, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
@@ -32,11 +33,11 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 #### Phase 1 — Stabilize slicing and preview
 
-- [ ] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
+- [x] Create repeatable reference designs for a box, a sloped form, a concave form, and a mesh with small profile gaps.
 - [ ] Reduce host calls by batching geometry operations, reusing section/profile results, and avoiding repeated inspection of unchanged geometry.
 - [ ] Verify preview cleanup after success, cancellation, and errors, including repeated preview runs.
 - [ ] Validate one and two slice directions across the reference designs at practical slice counts within the 5,000-call budget.
-- [ ] Add general diagnostics for invalid/empty sections and unmanufacturable thin slices; allow individual slices to be omitted.
+- [x] Report empty and invalid sections, flag potentially thin profiles using a conservative bounding-box estimate, and allow individual slices to be omitted by 1-based number or range per direction.
 
 #### Phase 2 — Model and material setup
 
@@ -54,8 +55,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
 - [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
 - [ ] Add a draggable slice-plane gizmo if SolidCraft supports it; retain numeric Euler controls.
-- [ ] Allow users to include or omit individual slices and inspect slice order before export.
-- [ ] Add general diagnostics for thin or unsupported slices beyond dowel-placement warnings.
+- [x] Allow users to omit individual slices by 1-based number or range independently for each direction.
+- [x] Report empty/invalid sections and flag potentially thin slices using a conservative bounding-box estimate; structural support analysis remains future work.
 
 #### Phase 4 — Nesting and 2D production files
 
@@ -105,6 +106,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Optional kerf-compensated, round dowel-hole connections with per-island placement, adjacent-slice indexing, and safety warnings (0.6.6–0.6.13).
 - [x] Three independently selectable DXF output modes, DXF layers, part/assembly labels, and combined-DXF sheet mapping (0.6.13).
 - [x] 400 mm minimum stock dimensions with automatic fit expansion and 90-degree rectangle packing (0.6.13).
+- [x] Per-direction slice omission by 1-based numbers/ranges, plus empty/invalid-section reporting and estimated thin-profile warnings (0.6.13).
 
 
 # Original 123D Make goals and current status
@@ -125,9 +127,9 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
    - **Planned:** Interlocked half-lap slices, curved slices, radial slices, folded panels, and angled 3D slices.
 
 4. **Slice manipulation and structural analysis**
-   - **Partial:** Numeric Euler controls, count/spacing settings, and preview are available. A draggable viewport gizmo and individual slice editing are not.
+   - **Partial:** Numeric Euler controls, count/spacing settings, preview, and omission by 1-based slice number/range are available. A draggable viewport gizmo, reordering, and arbitrary individual slice editing are not.
    - **Partial:** Round dowel holes are planned per disconnected island for the first slice set only. Safe placement and neighboring-slice indexing are checked; alternate pin shapes and support while the second direction is enabled are not implemented.
-   - **Partial:** Dowel placement failures name and highlight affected islands. General support/assembly diagnostics are not implemented.
+   - **Partial:** Dowel placement failures name and highlight affected islands; empty/invalid sections are reported and potentially thin profiles are flagged by a bounding-box estimate. General structural support/assembly diagnostics are not implemented.
    - **Planned:** Folded-panel seam editing and additional joint types.
 
 5. **2D nesting and assembly visualization**
