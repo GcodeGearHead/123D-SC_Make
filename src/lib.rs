@@ -117,6 +117,7 @@ fn update_auto_spacing(patches: &mut serde_json::Map<String, Value>, values: &Va
 struct SliceIsland { names: Vec<String>, profile: DxfPart }
 #[derive(Clone)]
 struct SliceBody { slice_number: usize, offset_mm: f64, profile: Option<DxfPart>, islands: Vec<SliceIsland>, body_names: Vec<String> }
+struct MeshGeometry { positions: Vec<[f64; 3]>, triangles: Vec<[usize; 3]>, tolerance: f64 }
 #[derive(Clone)]
 struct SliceDiagnostic { set: char, slice_number: usize, offset_mm: f64, kind: &'static str, detail: String }
 
@@ -151,7 +152,10 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else if bodies.len() == 1 { &bodies[0] }
     else { return Err(invalid("body", "enter the body name; this design has more than one body")); };
     let body_name = body.get("name").and_then(Value::as_str).ok_or_else(|| invalid("body", "body has no name"))?;
+    let mesh_value=run_json("model.mesh",json!({"body":body_name,"tolerance":0.05}))?;
     let (min, max) = bbox(body)?;
+    let components=run_json("component.list",json!({"bodies":true,"compact":false}))?;
+    let mesh=mesh_geometry(&mesh_value,&components,min,max)?;
     let slice_center = [(min[0]+max[0])/2.0,(min[1]+max[1])/2.0,(min[2]+max[2])/2.0];
     let (slice_axis_low,slice_axis_high)=projected_bounds(min,max,direction1);
     let (positions1, effective1) = slice_positions(params, min, max, direction1, "distribution", "spacing_mm", "slice_count", thickness)?;
@@ -167,8 +171,8 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let mut generated_features = Vec::new();
     let mut slice_diagnostics = Vec::new();
     let capture_profiles = !preview || connect_slices;
-    let set1 = create_slice_set(body_name, 1, direction1, axes1, &positions1, thickness, capture_profiles, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)?;
-    let set2 = if let Some(direction2) = direction2 { create_slice_set(body_name, 2, direction2, axes2, &positions2, thickness, capture_profiles, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)? } else { Vec::new() };
+    let set1 = create_slice_set(body_name, &mesh, 1, direction1, axes1, &positions1, thickness, capture_profiles, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)?;
+    let set2 = if let Some(direction2) = direction2 { create_slice_set(body_name, &mesh, 2, direction2, axes2, &positions2, thickness, capture_profiles, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics)? } else { Vec::new() };
     if !set1.is_empty() || !set2.is_empty() {
         diagnose_thin_slices(&set1, &set2, axes1, axes2, thickness, &mut slice_diagnostics)?;
     }
@@ -289,6 +293,116 @@ fn slice_positions(params: &Value, min: [f64;3], max: [f64;3], direction: [f64;3
     }
 }
 
+fn mesh_geometry(value:&Value,component_tree:&Value,bbox_min:[f64;3],bbox_max:[f64;3])->Result<MeshGeometry,PluginError>{
+    let positions=value.get("positions").and_then(Value::as_array).ok_or_else(||invalid("body","SolidCraft did not return mesh vertices for section checks"))?;
+    let triangles=value.get("triangles").and_then(Value::as_array).ok_or_else(||invalid("body","SolidCraft did not return mesh triangles for section checks"))?;
+    let mut positions=positions.iter().map(|p|vec3(p)).collect::<Result<Vec<_>,_>>()?;
+    let triangles=triangles.iter().map(|tri|{
+        let a=tri.as_array().ok_or_else(||invalid("body","mesh triangle must contain three vertex indices"))?;
+        if a.len()!=3{return Err(invalid("body","mesh triangle must contain three vertex indices"));}
+        let mut ids=[0usize;3];
+        for (i,value) in a.iter().enumerate(){ids[i]=value.as_u64().ok_or_else(||invalid("body","mesh triangle has an invalid vertex index"))? as usize; if ids[i]>=positions.len(){return Err(invalid("body","mesh triangle refers to a missing vertex"));}}
+        Ok(ids)
+    }).collect::<Result<Vec<_>,PluginError>>()?;
+    if positions.is_empty() || triangles.is_empty(){return Err(invalid("body","the selected body has no mesh triangles to section"));}
+    let component=value.get("component").and_then(Value::as_u64).ok_or_else(||invalid("body","SolidCraft did not identify the mesh component"))?;
+    let transforms=component_world_transforms(component_tree,component)?;
+    let transform=transforms.into_iter().min_by(|a,b|{
+        let score=|m:&[[f64;4];4]|{
+            let (lo,hi)=transformed_mesh_bounds(&positions,m);
+            (0..3).map(|i|(lo[i]-bbox_min[i]).abs()+(hi[i]-bbox_max[i]).abs()).sum::<f64>()
+        };
+        score(a).total_cmp(&score(b))
+    }).unwrap_or(identity_matrix());
+    for point in &mut positions{*point=transform_point(&transform,*point);}
+    Ok(MeshGeometry{positions,triangles,tolerance:0.05})
+}
+
+type Matrix4=[[f64;4];4]; // column-major, matching component.list's transform
+
+fn component_world_transforms(tree:&Value,target:u64)->Result<Vec<Matrix4>,PluginError>{
+    let components=tree.get("components").and_then(Value::as_array).ok_or_else(||invalid("body","SolidCraft did not return component placements"))?;
+    let mut output=Vec::new();
+    fn walk(components:&[Value],current:u64,target:u64,world:Matrix4,path:&mut Vec<u64>,output:&mut Vec<Matrix4>){
+        if current==target{output.push(world);}
+        if path.contains(&current){return;}
+        path.push(current);
+        if let Some(component)=components.iter().find(|c|c.get("id").and_then(Value::as_u64)==Some(current)){
+            if let Some(children)=component.get("children").and_then(Value::as_array){
+                for child in children{
+                    let Some(id)=child.get("component").and_then(Value::as_u64) else{continue};
+                    let Some(local)=child.get("transform").and_then(matrix4) else{continue};
+                    walk(components,id,target,multiply_matrix(&world,&local),path,output);
+                }
+            }
+        }
+        path.pop();
+    }
+    walk(components,0,target,identity_matrix(),&mut Vec::new(),&mut output);
+    if output.is_empty(){return Err(invalid("body",format!("mesh component {target} has no placement in the design")));}
+    Ok(output)
+}
+
+fn matrix4(value:&Value)->Option<Matrix4>{
+    let columns=value.as_array()?;
+    if columns.len()!=4{return None;}
+    let mut out=[[0.0;4];4];
+    for (column,c) in columns.iter().enumerate(){
+        let values=c.as_array()?;if values.len()!=4{return None;}
+        for (row,v) in values.iter().enumerate(){out[column][row]=v.as_f64()?;}
+    }
+    Some(out)
+}
+
+fn identity_matrix()->Matrix4{[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]]}
+
+fn multiply_matrix(a:&Matrix4,b:&Matrix4)->Matrix4{
+    let mut out=[[0.0;4];4];
+    for col in 0..4{for row in 0..4{out[col][row]=(0..4).map(|k|a[k][row]*b[col][k]).sum();}}
+    out
+}
+
+fn transform_point(matrix:&Matrix4,point:[f64;3])->[f64;3]{
+    let p=[point[0],point[1],point[2],1.0];
+    let mut out=[0.0;3];
+    for row in 0..3{out[row]=(0..4).map(|col|matrix[col][row]*p[col]).sum();}
+    out
+}
+
+fn transformed_mesh_bounds(points:&[[f64;3]],matrix:&Matrix4)->([f64;3],[f64;3]){
+    let mut min=[f64::INFINITY;3];let mut max=[f64::NEG_INFINITY;3];
+    for point in points{let p=transform_point(matrix,*point);for i in 0..3{min[i]=min[i].min(p[i]);max[i]=max[i].max(p[i]);}}
+    (min,max)
+}
+
+// Host section fitting refuses a plane that misses the mesh. Check triangle
+// crossings first so empty layers never invoke a failing command and abort the
+// whole plugin transaction. A tiny offset avoids planes coincident with mesh
+// vertices and edges, where otherwise-valid sections can be numerically
+// degenerate.
+fn avoid_mesh_vertex_plane(mesh:&MeshGeometry,normal:[f64;3],offset:f64)->f64{
+    let epsilon=(mesh.tolerance*1e-4).max(1e-6);
+    let touches_vertex=mesh.positions.iter().any(|point|(dot(*point,normal)-offset).abs()<=epsilon);
+    if mesh_plane_crosses_triangles(mesh,normal,offset) && !touches_vertex{return offset;}
+    for step in 1..=16{
+        let delta=epsilon*step as f64;
+        for candidate in [offset+delta,offset-delta]{
+            let touches_vertex=mesh.positions.iter().any(|point|(dot(*point,normal)-candidate).abs()<=epsilon);
+            if !touches_vertex && mesh_plane_crosses_triangles(mesh,normal,candidate){return candidate;}
+        }
+    }
+    offset
+}
+
+fn mesh_plane_crosses_triangles(mesh:&MeshGeometry,normal:[f64;3],offset:f64)->bool{
+    let epsilon=(mesh.tolerance*1e-6).max(1e-7);
+    mesh.triangles.iter().any(|tri|{
+        let mut low=f64::INFINITY;let mut high=f64::NEG_INFINITY;
+        for index in tri{let d=dot(mesh.positions[*index],normal)-offset;low=low.min(d);high=high.max(d);}
+        low < -epsilon && high > epsilon
+    })
+}
+
 fn parse_slice_omissions(params:&Value,key:&str,count:usize)->Result<std::collections::HashSet<usize>,PluginError>{
     let Some(value)=params.get(key) else{return Ok(std::collections::HashSet::new())};
     let Some(text)=value.as_str() else{return Err(invalid(key,"enter slice numbers as a comma-separated list, such as `2,5-7`"))};
@@ -368,7 +482,7 @@ fn projected_box_spans(min:[f64;3],max:[f64;3],axes:([f64;3],[f64;3]))->(f64,f64
     (high[0]-low[0],high[1]-low[1])
 }
 
-fn create_slice_set(source: &str, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>) -> Result<Vec<SliceBody>,PluginError> {
+fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>) -> Result<Vec<SliceBody>,PluginError> {
     let mut slices=Vec::new();
     for (i,offset) in positions.iter().enumerate() {
         let slice_number=i+1;
@@ -378,7 +492,12 @@ fn create_slice_set(source: &str, set: usize, normal: [f64;3], axes: ([f64;3],[f
             continue;
         }
         let name=format!("Stack Set {set} Slice {:03}",i+1);
-        let result=create_slice(source,normal,axes,*offset,thickness,&name,capture,slice_number,created,sketches,generated_features);
+        let safe_offset=avoid_mesh_vertex_plane(mesh,normal,*offset);
+        if !mesh_plane_crosses_triangles(mesh,normal,safe_offset){
+            diagnostics.push(SliceDiagnostic{set:set_label,slice_number,offset_mm:*offset,kind:"empty",detail:"The requested layer does not cross the model surface; empty slice skipped.".into()});
+            continue;
+        }
+        let result=create_slice(source,normal,axes,safe_offset,thickness,&name,capture,slice_number,created,sketches,generated_features);
         match result {
             Ok(Some((profile,islands,body_names)))=>slices.push(SliceBody{slice_number,offset_mm:*offset,profile,islands,body_names}),
             Ok(None)=>diagnostics.push(SliceDiagnostic{set:set_label,slice_number,offset_mm:*offset,kind:"empty",detail:"The section plane produced no closed profile; slice skipped.".into()}),
