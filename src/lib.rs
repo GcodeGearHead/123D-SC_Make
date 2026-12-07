@@ -79,6 +79,9 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
             bodies.iter().find(|b| b.get("name").and_then(Value::as_str) == Some(name))
         } else if bodies.len() == 1 { bodies.first() } else { None };
         let Some(body) = body else { return Ok(Value::Object(patches).to_string()); };
+        if values.get("hollow_model").and_then(Value::as_bool).unwrap_or(false) && is_mesh_body(body) {
+            patches.insert("hollow_model".into(), json!({"hint": "Hollowing requires a solid body. Convert this mesh to a solid in SolidCraft first."}));
+        }
         let Ok((min, max)) = bbox(body) else { return Ok(Value::Object(patches).to_string()); };
         let direction1 = euler_direction(&values, "rotation_x_deg", "rotation_y_deg", "rotation_z_deg")?;
         let (low1, high1) = projected_bounds(min, max, direction1);
@@ -152,7 +155,43 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else if bodies.len() == 1 { &bodies[0] }
     else { return Err(invalid("body", "enter the body name; this design has more than one body")); };
     let body_name = body.get("name").and_then(Value::as_str).ok_or_else(|| invalid("body", "body has no name"))?;
-    let mesh_value=run_json("model.mesh",json!({"body":body_name,"tolerance":0.05}))?;
+    let body_name = body_name.to_string();
+    let hollowed = params.get("hollow_model").and_then(Value::as_bool).unwrap_or(false);
+    if hollowed {
+        if is_mesh_body(body) {
+            return Err(invalid("hollow_model", "Hollowing requires a solid body. Convert this mesh to a solid in SolidCraft, then run the plugin again."));
+        }
+        let faces = params.get("open_faces").and_then(Value::as_array)
+            .filter(|faces| !faces.is_empty())
+            .ok_or_else(|| invalid("open_faces", "pick at least one face to remove"))?;
+        let mut face_points = Vec::with_capacity(faces.len());
+        for face in faces {
+            let selected_body = face.get("body").and_then(Value::as_str)
+                .ok_or_else(|| invalid("open_faces", "a picked face is missing its body"))?;
+            if selected_body != body_name {
+                return Err(invalid("open_faces", "pick faces from the body selected for slicing"));
+            }
+            let point = face.get("point").and_then(Value::as_array)
+                .filter(|point| point.len() == 3 && point.iter().all(|coordinate| coordinate.as_f64().is_some_and(f64::is_finite)))
+                .ok_or_else(|| invalid("open_faces", "a picked face is missing its world point"))?;
+            face_points.push(Value::Array(point.clone()));
+        }
+        let shell_thickness = positive(params, "shell_thickness_mm", 2.0)?;
+        run_json("solid.shell", json!({
+            "faces": face_points,
+            "thickness": shell_thickness,
+            "direction": "inside",
+            "name": "Hollow model"
+        }))?;
+    }
+    let design = if hollowed {
+        run_json("document.inspect", json!({"bodies": true, "measure": true, "timeline": false}))?
+    } else { design };
+    let bodies = design.get("bodies").and_then(Value::as_array)
+        .ok_or_else(|| invalid("body", "SolidCraft did not return body bounds after hollowing"))?;
+    let body = bodies.iter().find(|body| body.get("name").and_then(Value::as_str) == Some(&body_name))
+        .ok_or_else(|| invalid("body", format!("body `{body_name}` was not found after hollowing")))?;
+    let mesh_value=run_json("model.mesh",json!({"body":&body_name,"tolerance":0.05}))?;
     let (min, max) = bbox(body)?;
     let components=run_json("component.list",json!({"bodies":true,"compact":false}))?;
     let mesh=mesh_geometry(&mesh_value,&components,min,max)?;
@@ -165,19 +204,21 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else { (Vec::new(), None) };
     let omitted1 = parse_slice_omissions(params, "omit_slices_a", positions1.len())?;
     let omitted2 = if second_enabled { parse_slice_omissions(params, "omit_slices_b", positions2.len())? } else { std::collections::HashSet::new() };
-    let axes1 = plane_axes(direction1);
-    let axes2 = direction2.map(plane_axes).unwrap_or_else(|| plane_axes(direction1));
+    let axes1 = plane_axes(direction1, number(params, "rotation_z_deg", 90.0)?);
+    let axes2 = if let Some(direction) = direction2 {
+        plane_axes(direction, number(params, "set2_rotation_z_deg", 0.0)?)
+    } else { axes1 };
     let mut sketches = Vec::new();
     let mut generated_features = Vec::new();
     let mut slice_diagnostics = Vec::new();
     let capture_profiles = !preview || connect_slices;
-    let set1 = create_slice_set(body_name, &mesh, 1, direction1, axes1, &positions1, thickness, capture_profiles, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, None)?;
+    let set1 = create_slice_set(&body_name, &mesh, 1, direction1, axes1, &positions1, thickness, capture_profiles, hollowed, &omitted1, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, None)?;
     let set2 = if let Some(direction2) = direction2 {
         // When both sets use the same oriented planes and stock thickness, a
         // coincident slice is the same solid and section profile. Reuse that
         // result instead of spending several host calls on duplicate geometry.
         let reusable = (direction1 == direction2 && axes1 == axes2).then_some(set1.as_slice());
-        create_slice_set(body_name, &mesh, 2, direction2, axes2, &positions2, thickness, capture_profiles, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, reusable)?
+        create_slice_set(&body_name, &mesh, 2, direction2, axes2, &positions2, thickness, capture_profiles, hollowed, &omitted2, created, &mut sketches, &mut generated_features, &mut slice_diagnostics, reusable)?
     } else { Vec::new() };
     if !set1.is_empty() || !set2.is_empty() {
         diagnose_thin_slices(&set1, &set2, axes1, axes2, thickness, &mut slice_diagnostics)?;
@@ -488,7 +529,7 @@ fn projected_box_spans(min:[f64;3],max:[f64;3],axes:([f64;3],[f64;3]))->(f64,f64
     (high[0]-low[0],high[1]-low[1])
 }
 
-fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>, reusable: Option<&[SliceBody]>) -> Result<Vec<SliceBody>,PluginError> {
+fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;3], axes: ([f64;3],[f64;3]), positions: &[f64], thickness: f64, capture: bool, hollowed: bool, omitted: &std::collections::HashSet<usize>, created: &mut Vec<String>, sketches: &mut Vec<String>, generated_features: &mut Vec<String>, diagnostics: &mut Vec<SliceDiagnostic>, reusable: Option<&[SliceBody]>) -> Result<Vec<SliceBody>,PluginError> {
     let mut slices=Vec::new();
     for (i,offset) in positions.iter().enumerate() {
         let slice_number=i+1;
@@ -509,7 +550,7 @@ fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;
             diagnostics.push(SliceDiagnostic{set:set_label,slice_number,offset_mm:*offset,kind:"empty",detail:"The requested layer does not cross the model surface; empty slice skipped.".into()});
             continue;
         }
-        let result=create_slice(source,normal,axes,safe_offset,thickness,&name,capture,slice_number,created,sketches,generated_features);
+        let result=create_slice(source,normal,axes,safe_offset,thickness,&name,capture,hollowed,slice_number,created,sketches,generated_features);
         match result {
             Ok(Some((profile,islands,body_names)))=>slices.push(SliceBody{slice_number,offset_mm:*offset,profile,islands,body_names}),
             Ok(None)=>diagnostics.push(SliceDiagnostic{set:set_label,slice_number,offset_mm:*offset,kind:"empty",detail:"The section plane produced no closed profile; slice skipped.".into()}),
@@ -520,15 +561,24 @@ fn create_slice_set(source: &str, mesh: &MeshGeometry, set: usize, normal: [f64;
     Ok(slices)
 }
 
-fn create_slice(source:&str,normal:[f64;3],axes:([f64;3],[f64;3]),offset:f64,thickness:f64,name:&str,capture:bool,index:usize,created:&mut Vec<String>,sketches:&mut Vec<String>,generated_features:&mut Vec<String>)->Result<Option<(Option<DxfPart>,Vec<SliceIsland>,Vec<String>)>,PluginError>{
+fn create_slice(source:&str,normal:[f64;3],axes:([f64;3],[f64;3]),offset:f64,thickness:f64,name:&str,capture:bool,hollowed:bool,index:usize,created:&mut Vec<String>,sketches:&mut Vec<String>,generated_features:&mut Vec<String>)->Result<Option<(Option<DxfPart>,Vec<SliceIsland>,Vec<String>)>,PluginError>{
     let origin=[normal[0]*offset,normal[1]*offset,normal[2]*offset];
     let profile=format!("{name} Profile");
     run_json("sketch.create",json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":profile}))?;
     let fitted=match run_json("sketch.fit_curves_to_section",json!({"body":source})){Ok(v)=>v,Err(e) if is_empty_section_error(&e)=>{let _=commands::run("sketch.cancel","{}");return Ok(None)},Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)}};
     if fitted.pointer("/created/curves").and_then(Value::as_array).map(Vec::len).unwrap_or(0)==0 { let _=commands::run("sketch.cancel","{}"); return Ok(None); }
     if let Err(e)=repair_section_profile(&profile) { let _=commands::run("sketch.cancel","{}"); return Err(e); }
-    let (section,island_parts) = if capture { match sketch_profile_parts(&profile,index) { Ok(parts)=>parts,Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)} } } else { (None,Vec::new()) };
-    let extruded=match run_json("solid.extrude",json!({"sketch":profile,"profiles":"all","distance":thickness,"direction":"symmetric","operation":"new","name":name,"body_name":name})){Ok(v)=>v,Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)}};
+    let detail = if capture || hollowed {
+        match run_json("sketch.inspect",json!({"sketch":profile})) { Ok(detail)=>Some(detail), Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)} }
+    } else { None };
+    let material_profiles = if hollowed {
+        match detail.as_ref().ok_or_else(||invalid("section","SolidCraft returned no section profile details")).and_then(material_profile_indices) { Ok(indices)=>Some(indices), Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)} }
+    } else { None };
+    let (section,island_parts) = if capture { match sketch_profile_parts(detail.as_ref().unwrap(),index) { Ok(parts)=>parts,Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)} } } else { (None,Vec::new()) };
+    let extrusion_profiles=material_profiles.map_or_else(||json!("all"),|indices|json!(indices));
+    let mut extrude_params=json!({"sketch":profile,"profiles":extrusion_profiles,"distance":thickness,"direction":"symmetric","operation":"new","name":name,"body_name":name});
+    if hollowed { extrude_params["exact_regions"]=json!(true); }
+    let extruded=match run_json("solid.extrude",extrude_params){Ok(v)=>v,Err(e)=>{let _=commands::run("sketch.cancel","{}");return Err(e)}};
     let mut body_names:Vec<String>=extruded.get("created_bodies").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     if body_names.is_empty(){body_names.push(name.to_string());}
     let islands:Vec<SliceIsland>=if island_parts.len()==body_names.len(){
@@ -634,8 +684,7 @@ fn delete_bodies(names:&[String])->Result<(),PluginError>{
     if items.is_empty(){return Ok(());}run_json("selection.delete",json!({"items":items})).map(|_|())
 }
 
-fn sketch_profile_parts(sketch:&str,slice:usize)->Result<(Option<DxfPart>,Vec<DxfPart>),PluginError>{
-    let detail=run_json("sketch.inspect",json!({"sketch":sketch}))?;
+fn sketch_profile_parts(detail:&Value,slice:usize)->Result<(Option<DxfPart>,Vec<DxfPart>),PluginError>{
     let curves=detail.get("curves").and_then(Value::as_array).ok_or_else(||invalid("section","SolidCraft returned no sketch curves"))?;
     let profile_groups=detail.get("profiles").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut all_outer_ids=std::collections::HashSet::new();
@@ -677,6 +726,44 @@ fn collect_curve_ids(value:&Value,ids:&mut std::collections::HashSet<String>){
         Value::Array(values)=>for value in values{collect_curve_ids(value,ids);},
         _=>{}
     }
+}
+
+fn material_profile_indices(detail:&Value)->Result<Vec<usize>,PluginError>{
+    let groups=detail.get("profiles").and_then(Value::as_array).ok_or_else(||invalid("section","SolidCraft returned no section profiles for hollow slicing"))?;
+    if groups.is_empty(){return Err(invalid("section","SolidCraft returned no section profiles for hollow slicing"));}
+    let outer_ids:Vec<std::collections::HashSet<String>>=groups.iter().map(|group|{
+        let mut ids=std::collections::HashSet::new();
+        if let Some(curves)=group.get("curves"){collect_curve_ids(curves,&mut ids);}
+        ids
+    }).collect();
+    let mut parents=vec![None;groups.len()];
+    for (child,loop_ids) in outer_ids.iter().enumerate(){
+        for (parent,group) in groups.iter().enumerate(){
+            if child==parent{continue;}
+            let Some(holes)=group.get("holes").and_then(Value::as_array) else{continue;};
+            if holes.iter().any(|hole|{
+                let mut ids=std::collections::HashSet::new();
+                collect_curve_ids(hole,&mut ids);
+                ids==*loop_ids
+            }){parents[child]=Some(parent);break;}
+        }
+    }
+    let mut selected=Vec::new();
+    for i in 0..groups.len(){
+        let mut depth=0usize;
+        let mut parent=parents[i];
+        let mut seen=std::collections::HashSet::new();
+        while let Some(index)=parent{
+            if !seen.insert(index){break;}
+            depth+=1;
+            parent=parents[index];
+        }
+        if depth%2==0{
+            selected.push(groups[i].get("index").and_then(Value::as_u64).unwrap_or(i as u64) as usize);
+        }
+    }
+    if selected.is_empty(){return Err(invalid("section","SolidCraft returned no material regions for hollow slicing"));}
+    Ok(selected)
 }
 
 fn sketch_curve_entity(curve:&Value,layer:&str)->Result<DxfEntity,PluginError>{
@@ -1156,6 +1243,11 @@ fn bbox(body: &Value) -> Result<([f64; 3], [f64; 3]), PluginError> {
     Ok((min, max))
 }
 
+fn is_mesh_body(body:&Value)->bool{
+    body.get("measured_by").and_then(Value::as_str)==Some("mesh")
+        || body.get("face_types").and_then(|types|types.get("mesh")).and_then(Value::as_u64).is_some_and(|count|count>0)
+}
+
 fn vec3(value: &Value) -> Result<[f64; 3], PluginError> {
     let a = value.as_array().ok_or_else(|| invalid("direction", "expected three coordinates"))?;
     if a.len() != 3 { return Err(invalid("direction", "expected three coordinates")); }
@@ -1182,11 +1274,22 @@ fn projected_bounds(min: [f64; 3], max: [f64; 3], axis: [f64; 3]) -> (f64, f64) 
     (low, high)
 }
 
-fn plane_axes(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
-    let reference = if normal[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
-    let x = normalize_unchecked(cross(reference, normal));
-    let y = normalize_unchecked(cross(normal, x));
-    (x, y)
+fn plane_axes(normal: [f64; 3], rotation_z_deg: f64) -> ([f64; 3], [f64; 3]) {
+    let (sz, cz) = rotation_z_deg.to_radians().sin_cos();
+    let before_z = [
+        cz * normal[0] + sz * normal[1],
+        -sz * normal[0] + cz * normal[1],
+        normal[2],
+    ];
+    let reference = if before_z[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let x = normalize_unchecked(cross(reference, before_z));
+    let y = normalize_unchecked(cross(before_z, x));
+    let rotate_z = |axis: [f64; 3]| [
+        cz * axis[0] - sz * axis[1],
+        sz * axis[0] + cz * axis[1],
+        axis[2],
+    ];
+    (rotate_z(x), rotate_z(y))
 }
 
 fn slice_direction(params: &Value) -> Result<[f64; 3], PluginError> {

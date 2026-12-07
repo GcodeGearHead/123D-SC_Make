@@ -4,6 +4,8 @@ The JSON files exercise the plugin through `solidcraft-cli plugin test` on scrat
 
 `box-coincident-sets.json` checks coincident-slice reuse through the output body count. `box-partial-coincident-sets.json` checks partial overlap between differently spaced sets.
 
+The hollowing cases cover a box and a curved concave solid, including Z-only and combined slice rotations so cavity profiles remain present.
+
 Run from the repository root after building:
 
 ```powershell

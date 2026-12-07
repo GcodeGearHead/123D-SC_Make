@@ -12,7 +12,7 @@
 
 ## Project status
 
-Version 0.6.15 provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, coincident-plane reuse, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
+Version 0.6.17 preserves hollow cavities in generated slices, supports Z-only slice rotation with hollowing, and asks users to convert mesh bodies to solids before hollowing. It also replaces the plugin icon with an optimized version of the supplied SVG. The plugin provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, coincident-plane reuse, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
 
 See [ROADMAP.md](ROADMAP.md) for planned work.
 
@@ -20,13 +20,14 @@ See [ROADMAP.md](ROADMAP.md) for planned work.
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.15 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.17 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
 3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
 
 ## What it does
 
 - Slices a selected solid or mesh into material-thickness slabs. The optional second direction has independent count/spacing and Euler rotation settings; the first set defaults to 90° about world Z and the second to 90° about world X.
+- Optionally removes one or more picked faces and hollows the selected body inward at a user-set wall thickness before slicing. This is the first section in the plugin dialog.
 - Calculates automatic spacing from the body's projected extent and shows the maximum possible slice count. Spacing cannot be less than the material thickness.
 - Previews disconnected cross-section islands as separate bodies.
 - Transforms mesh vertices from component-local into world coordinates before checking intersections; skips layers that miss the model and nudges planes slightly when they coincide with mesh vertices or edges.
@@ -48,12 +49,12 @@ Nesting uses conservative part bounding rectangles rather than contour-aware pac
 ## Use the plugin
 
 1. Open a design containing one solid or mesh. If it contains more than one body, enter the body name in the plugin dialog.
-2. Set the material thickness and first slice direction. Choose either a requested count or a slice spacing.
+2. To hollow the model first, enable **Hollow model before slicing**, pick the face(s) to remove, and set the inward wall thickness. Then set the material thickness and first slice direction. Choose either a requested count or a slice spacing.
 3. Optionally enable the second slice direction and set its distribution and Euler rotation independently. In **Omit slices (A)** or **Omit slices (B)**, enter optional 1-based slice numbers/ranges such as `2,5-7` to skip.
 4. Preview the slices. Review the returned diagnostics for empty/invalid sections and thin-profile warnings. The preview creates temporary slabs in the design; closing the preview discards them.
 5. To export, enter the stock sheet width and height, choose an output mode, and run the plugin.
 
-The spacing for either set cannot be less than the material thickness. Euler rotations are applied about world X, then Y, then Z to the world Z direction. A single enabled direction produces only that slice set.
+The spacing for either set cannot be less than the material thickness. Euler rotations are applied about world X, then Y, then Z. Z also turns the section plane frame around its normal. A single enabled direction produces only that slice set.
 
 The plugin writes exports through its approved `exports` folder. Choose the destination folder when SolidCraft asks for the plugin's file-write grant.
 

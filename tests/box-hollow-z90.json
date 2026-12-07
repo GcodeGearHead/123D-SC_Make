@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"hollow_model":true,"open_faces":[{"type":"face","body":"Box Reference","index":0,"point":[-24.031242374328485,-14.031242374328487,30]}],"shell_thickness_mm":2,"distribution":"count","slice_count":4,"rotation_z_deg":90,"export_individual":true,"export_combined":false,"export_zip":false}}

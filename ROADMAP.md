@@ -1,8 +1,10 @@
 # Roadmap
 
-## Available in 0.6.15
+## Available in 0.6.17
 
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
+- Optionally remove user-picked face(s) and hollow the selected solid inward at a chosen wall thickness before slicing; section profiles preserve the cavity under all slice rotations. Mesh bodies show a prompt to convert to solid first.
+- Use the supplied cat-and-slices SVG as the plugin icon (optimized to meet host icon limits).
 - Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
 - Preview disconnected section islands as separate bodies.
 - Transform mesh vertices into world coordinates before prechecking slice intersections; skip empty layers and nudge planes away from mesh vertices/edges (0.6.14).
@@ -51,10 +53,11 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
 - [ ] Add general kerf/fit-tolerance controls for future joints, and document where compensation is applied.
 - [ ] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
+- [x] Add an optional first-step hollowing operation that removes picked face(s), shells the selected solid, and preserves hollow section profiles; prompt to convert mesh bodies first (0.6.17).
 
 #### Phase 3 — Slice controls
 
-- [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional.
+- [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional. Euler Z rotates the section plane within its normal direction.
 - [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
 - [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
 - [ ] Add a draggable slice-plane gizmo if SolidCraft supports it; retain numeric Euler controls.
@@ -106,6 +109,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 ## Completed
 
 - [x] Reuse coincident slice planes across matching direction sets to reduce duplicate geometry work and host calls (0.6.15).
+- [x] Preserve hollow cavities in generated slices, including Z-only rotation; guide mesh users to convert to solid; replace icon with supplied SVG-derived artwork (implemented and packaged in 0.6.17).
 - [x] Single- and two-direction stacked slicing, preview, and DXF export (0.5.0).
 - [x] Optional kerf-compensated, round dowel-hole connections with per-island placement, adjacent-slice indexing, and safety warnings (0.6.6–0.6.13).
 - [x] Three independently selectable DXF output modes, DXF layers, part/assembly labels, and combined-DXF sheet mapping (0.6.13).
@@ -121,7 +125,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 1. **Model import and mesh preparation**
    - **Host-provided:** Import STL/OBJ using SolidCraft, then select the body in the plugin.
    - **Planned:** Scale the final model uniformly or per axis.
-   - **Planned:** Mesh simplification and controls for hollowing, thickening, and shrinkwrapping, where SolidCraft supports them.
+   - **Partial:** Face-selected inward hollowing is available before slicing. Mesh simplification, thickening, and shrinkwrapping remain planned, where SolidCraft supports them.
 
 2. **Manufacturing and material settings**
    - **Partial:** Custom stock dimensions, margins, spacing, and automatic minimum fit are available; reusable stock presets are not.
