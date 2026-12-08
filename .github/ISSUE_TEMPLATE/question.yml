@@ -1,0 +1,24 @@
+name: Question or contribution idea
+description: Ask a project question or suggest a small contribution.
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For usage and contribution guidance, read CONTRIBUTING.md and SUPPORT.md first.
+        Please include enough context for someone else to understand the question.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like help with?
+      description: State the question or the contribution you are considering.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Include relevant versions, steps tried, screenshots, or links.
+    validations:
+      required: false

@@ -1,0 +1,71 @@
+name: Bug report
+description: Report a reproducible problem with the stacked-slice plugin.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before submitting, check whether the issue has already been reported.
+        Please avoid including private information in screenshots or logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen.
+      placeholder: A concise description of the unexpected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the input/model and the steps needed to reproduce the issue.
+      placeholder: |
+        1. Open ...
+        2. Choose ...
+        3. Generate ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Plugin version
+      placeholder: "e.g. 0.6.17"
+    validations:
+      required: true
+  - type: input
+    id: solidcraft
+    attributes:
+      label: SolidCraft version
+      placeholder: Version/build identifier
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs, screenshots, or sample file
+      description: Paste relevant, redacted logs or attach a minimal example if possible.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked for an existing issue describing this problem.
+          required: true
+        - label: I can reproduce this with the information provided above.
+          required: false

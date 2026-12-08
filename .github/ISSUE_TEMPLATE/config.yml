@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contribution guide
+    url: https://github.com/GcodeGearHead/123D-SC_Make/blob/main/CONTRIBUTING.md
+    about: Read how to propose, test, and submit a contribution.
+  - name: Support guide
+    url: https://github.com/GcodeGearHead/123D-SC_Make/blob/main/SUPPORT.md
+    about: Find the right way to ask a usage or troubleshooting question.

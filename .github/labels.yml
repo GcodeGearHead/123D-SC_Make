@@ -1,0 +1,32 @@
+# Reference list for repository labels. Apply manually in GitHub or with the
+# GitHub CLI; this file does not create labels by itself.
+- name: bug
+  color: "d73a4a"
+  description: Something is not working as expected
+- name: enhancement
+  color: "a2eeef"
+  description: A proposed improvement or new capability
+- name: documentation
+  color: "0075ca"
+  description: Documentation or examples
+- name: testing
+  color: "1d76db"
+  description: Tests, regression cases, or validation
+- name: good first issue
+  color: "7057ff"
+  description: A focused task suitable for a first contribution
+- name: help wanted
+  color: "008672"
+  description: Maintainer welcomes community help
+- name: question
+  color: "d876e3"
+  description: Usage or project question
+- name: needs-triage
+  color: "ededed"
+  description: Needs maintainer review and categorization
+- name: needs discussion
+  color: "fbca04"
+  description: Needs agreement on scope or approach before implementation
+- name: blocked
+  color: "b60205"
+  description: Cannot proceed until a dependency or decision is resolved
