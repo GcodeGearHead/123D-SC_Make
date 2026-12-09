@@ -1,7 +1,7 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.6.22",
+  "version": "0.6.24",
   "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],
@@ -56,9 +56,12 @@
           "sheet_height_mm": {"type": "number", "title": "Stock sheet height", "description": "Minimum 400 mm. Run increases this as needed to fit the largest slice plus both edge margins.", "default": 400, "minimum": 400, "unit": "mm"},
           "nesting_method": {"type": "string", "title": "Nesting method", "enum": ["rectangles", "contours"], "default": "rectangles", "description": "Contours tries to fit parts into open space between exterior cut outlines to save sheets."},
           "sheet_margin_mm": {"type": "number", "title": "Sheet edge margin", "default": 5, "minimum": 0, "unit": "mm"},
-          "export_individual": {"type": "boolean", "title": "Separate DXF files", "description": "Export one DXF for each stock sheet.", "default": true, "x-solidcraft-section": "DXF output"},
+          "export_individual": {"type": "boolean", "title": "Separate DXF files", "description": "Export one DXF for each stock sheet.", "default": true, "x-solidcraft-section": "Output"},
           "export_combined": {"type": "boolean", "title": "Combined DXF with all sheets", "description": "Export all sheets side by side in one model-space DXF.", "default": true},
           "export_zip": {"type": "boolean", "title": "ZIP of separate DXFs", "description": "Export one ZIP containing a DXF for each stock sheet.", "default": true},
+          "export_preview_svg": {"type": "boolean", "title": "2D layout preview (SVG)", "description": "Write a browser-viewable preview of all packed sheets, including part labels and margins.", "default": false},
+          "export_pdf": {"type": "boolean", "title": "PDF sheets", "description": "Export a vector PDF with one full-size page per sheet and part labels.", "default": false},
+          "export_eps": {"type": "boolean", "title": "EPS sheets", "description": "Export one full-size vector EPS per sheet with part labels.", "default": false},
           "file_prefix": {"type": "string", "title": "Output file prefix", "default": "slice"}
         }
       },
@@ -67,6 +70,6 @@
     "permissions": {
       "files": [{"name": "exports", "write": true}]
     },
-    "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 256}
+    "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 5000}
   }
 }

@@ -8,7 +8,7 @@ The 6 mm cat case uses the existing attributed cat mesh, uniformly scaled 3× an
 
 The hollowing cases cover a box and a curved concave solid, including Z-only and combined slice rotations so cavity profiles remain present.
 
-The regression cases also cover stock presets, uniform and per-axis sizing, fit tolerance, material utilization, and the contour nesting export mode. Contour clearance and interior label placement have focused Rust tests in `src/lib.rs`. See the [build instructions](../README.md#build-from-source) and [roadmap](../ROADMAP.md).
+The regression cases also cover stock presets, uniform and per-axis sizing, fit tolerance, material utilization, and the contour nesting export mode. Contour clearance and interior label placement have focused Rust tests in `src/lib.rs`. The two-sheet vector export and preview-only cases check optional outputs and filenames. The writer test in `src/sheet_export.rs` checks page dimensions, closed paths, and rotated labels in SVG, PDF, and EPS. See the [build instructions](../README.md#build-from-source) and [roadmap](../ROADMAP.md).
 
 Run from the repository root after building:
 
@@ -17,3 +17,5 @@ solidcraft-cli plugin test dist\stacked-slice --require-cases
 ```
 
 `cat_model_moved.sc` shifts the imported cat occurrence to exercise the component-local to world transform used by section prechecks.
+
+The maintainer manually verified closed outlines, DXF layers, and every DXF output mode in representative CAD and laser/CAM software, and verified PDF and EPS import in CAM software.

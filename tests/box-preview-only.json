@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":1,"export_individual":false,"export_combined":false,"export_zip":false,"export_preview_svg":true},"expect":{"reply":{"result":{"sheet_size_mm":[400,400],"sheets":1,"files":["slice-layout.svg"]}},"files":["exports/slice-layout.svg"]}}

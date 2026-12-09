@@ -79,6 +79,8 @@ struct PackSheet {
     row_h: f64,
 }
 
+mod sheet_export;
+
 struct Plugin;
 
 impl Guest for Plugin {
@@ -797,10 +799,32 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("export_zip")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    if !export_individual && !export_combined && !export_zip {
+    let export_preview_svg = params
+        .get("export_preview_svg")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_pdf = params
+        .get("export_pdf")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_eps = params
+        .get("export_eps")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if ![
+        export_individual,
+        export_combined,
+        export_zip,
+        export_preview_svg,
+        export_pdf,
+        export_eps,
+    ]
+    .into_iter()
+    .any(|enabled| enabled)
+    {
         return Err(invalid(
             "export_individual",
-            "select at least one DXF output format",
+            "select at least one output format",
         ));
     }
     let usable_width = requested_sheet_width - 2.0 * margin;
@@ -949,6 +973,26 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     if export_zip {
         outputs.push((format!("{prefix}.zip"), zip_store(&individual_files())));
     }
+    if export_preview_svg || export_pdf || export_eps {
+        let layout = sheet_export::Layout::new(&sheets, sheet_width, sheet_height)?;
+        if export_preview_svg {
+            outputs.push((
+                format!("{prefix}-layout.svg"),
+                layout.svg(margin, &sheet_usage),
+            ));
+        }
+        if export_pdf {
+            outputs.push((format!("{prefix}-all-sheets.pdf"), layout.pdf()?));
+        }
+        if export_eps {
+            outputs.extend(
+                layout
+                    .eps()
+                    .enumerate()
+                    .map(|(i, bytes)| (format!("{prefix}-sheet-{:03}.eps", i + 1), bytes)),
+            );
+        }
+    }
     for (name, bytes) in &outputs {
         files::write_file("exports", name, bytes.as_slice())?;
     }
@@ -973,7 +1017,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
         "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
         "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands),
-        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_formats": {"individual": export_individual, "combined": export_combined, "zip": export_zip},
+        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_formats": {"individual": export_individual, "combined": export_combined, "zip": export_zip, "preview_svg": export_preview_svg, "pdf": export_pdf, "eps": export_eps},
         "nesting_method": nesting_method,
         "nesting_sheets_saved": rectangle_sheet_count - sheets.len(),
         "material_utilization": {

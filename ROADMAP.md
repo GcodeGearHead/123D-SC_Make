@@ -1,8 +1,8 @@
 # Roadmap
 
-## Available in 0.6.22
+## Available in 0.6.24
 
-The [0.6.22 package](dist/stacked-slice.zip) is included in this repository. The archive passed inspection and all 29 [regression cases](tests/README.md) passed on SolidCraft CLI 0.59.0. The maintainer verified the 0.6.18 desktop dialog. Desktop CAD/CAM validation remains open.
+The [0.6.24 package](dist/stacked-slice.zip) is built locally. The archive passed inspection and all 31 [regression cases](tests/README.md) passed on SolidCraft CLI 0.59.0 with a 5,000-call ceiling. The plugin now requests 5,000 host calls per invocation for larger slice previews. The maintainer verified the 0.6.18 desktop dialog and DXF scale and units in LightBurn. The maintainer also verified closed outlines, DXF layers, and all DXF output modes in representative CAD and laser/CAM software, plus PDF and EPS import in CAM software.
 
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Optionally remove user-picked face(s) and hollow the selected solid inward at a chosen wall thickness before slicing; section profiles preserve the cavity under all slice rotations. Mesh bodies show a prompt to convert to solid first.
@@ -28,10 +28,10 @@ The [0.6.22 package](dist/stacked-slice.zip) is included in this repository. The
 | Area | Current limitation |
 |---|---|
 | Interlocking | Half-lap slots between slice directions are not implemented. Dowel holes are a separate option and only work with the second direction disabled. |
-| Nesting | Contour nesting uses a bounded search and treats internal holes as occupied. There is no 2D sheet preview. |
+| Nesting | Contour nesting uses a bounded search and treats internal holes as occupied. The 2D sheet preview opens in a browser. |
 | Assembly | DXF labels and mapping are available, but there is no animated, step-by-step 3D assembly guide. |
 | Construction modes | Radial slicing, curved slicing, folded panels, and angled 3D slices are not implemented. |
-| Export | PDF/EPS and sliced STL/OBJ export are not implemented. |
+| Export | PDF and EPS contain cut paths and part labels. Sliced STL/OBJ export remains planned. |
 
 ## Next Planned Feature Timeline
 
@@ -81,9 +81,11 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Add centered part and assembly labels, island subassembly suffixes, and a combined-DXF sheet-to-model map.
 - [x] Report material utilization per sheet and across all exported sheets.
 - [x] Implement optional contour-aware nesting with clearance checks and rectangular fallback.
-- [ ] Add a 2D layout preview.
-- [ ] Verify scale, units, closed outlines, layers, and output modes in representative CAD and laser/CAM software.
-- [ ] Add PDF/EPS output after equivalent export checks.
+- [x] Add an SVG layout preview with part labels, stock margins, and utilization.
+- [x] Verify DXF scale and units in LightBurn (maintainer verified).
+- [x] Verify closed outlines, DXF layers, and the remaining output modes in representative CAD and laser/CAM software (maintainer verified).
+- [x] Add full-scale vector PDF and EPS output. Confirmed page dimensions and rendering with Poppler and Ghostscript.
+- [x] Verify PDF and EPS imports in LightBurn or equivalent CAM software (maintainer verified).
 
 #### Phase 5 — Assembly guidance and diagnostics
 
@@ -117,6 +119,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
 ## Completed
+
+- [x] Add an SVG sheet layout preview and full-scale PDF/EPS cut paths (implemented in 0.6.23).
 
 - [x] Find off-center DXF label positions around concave edges and holes, and rotate labels with their nested parts (included in the 0.6.22 repository package).
 
@@ -162,9 +166,9 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
    - **Planned:** Folded-panel seam editing and additional joint types.
 
 5. **2D nesting and assembly visualization**
-   - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Material-utilization reporting is available. Optional contour-aware packing can reduce sheet count. 2D sheet preview remains open.
+   - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Material-utilization reporting is available. Optional contour-aware packing can reduce sheet count. The SVG preview shows all packed sheets.
    - **Complete:** DXF part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
    - **Planned:** Animated, ordered 3D assembly steps.
 
 6. **Vector and 3D export**
-   - **Complete:** DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. PDF/EPS export is not implemented.
+   - **Complete:** DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. Full-scale vector PDF and EPS exports contain closed cut paths.
