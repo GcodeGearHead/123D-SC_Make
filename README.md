@@ -12,7 +12,7 @@
 
 ## Project status
 
-The checked-in 0.6.22 package adds stock and material presets, final sizing for solid bodies, dowel fit tolerance, optional contour nesting, and material-utilization reporting. It also recovers failed fitted sections from closed tessellated contours and finds off-center label positions around edges and holes. The core workflow supports two independent slice directions, face-selected hollowing, live slice preview, and three DXF output modes.
+The 0.6.24 package requests up to 5,000 host calls per invocation. Before installing, set **Max plugin host calls** to at least 5,000 in Preferences → Plugins. For CLI checks and tests, pass a `--plugin-limits` JSON file containing `{"max_host_calls":5000}`. The package also adds stock and material presets, final sizing for solid bodies, dowel fit tolerance, optional contour nesting, and material-utilization reporting. It also recovers failed fitted sections from closed tessellated contours and finds off-center label positions around edges and holes. The core workflow supports two independent slice directions, face-selected hollowing, live slice preview, three DXF output modes, an SVG layout preview, and PDF and EPS vector exports.
 
 See the [roadmap](ROADMAP.md) for completed and planned work, and the [regression cases](tests/README.md) for validation details.
 
@@ -20,7 +20,7 @@ See the [roadmap](ROADMAP.md) for completed and planned work, and the [regressio
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.22 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.24 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
 3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
 
@@ -46,7 +46,7 @@ SolidCraft 0.55.0 or later is required.
 
 ## Current limits
 
-Rectangular nesting is the default. Contour nesting uses a bounded search and may miss layouts that would use fewer sheets. The plugin does not preview the 2D sheet layout or provide animated assembly steps. PDF/EPS and sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices are not implemented.
+Rectangular nesting is the default. Contour nesting uses a bounded search and may miss layouts that would use fewer sheets. The 2D preview opens as an SVG in a browser. Animated assembly, sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices remain planned.
 
 ![SolidCraft plugin preview](assets/images/App_Preview.png)
 
@@ -56,7 +56,13 @@ Rectangular nesting is the default. Contour nesting uses a bounded search and ma
 2. To hollow the model first, enable **Hollow model before slicing**, pick the face(s) to remove, and set the inward wall thickness. Set **Final model size** to **Uniform** to specify the solid’s longest dimension or **Per axis** to specify its X, Y, and Z dimensions. Scaling is about the original bounding-box center. Running the command adds a Scale feature to the source solid after hollowing, so it also scales the wall thickness. Then choose a material-thickness profile or enter a custom thickness, and set the first slice direction. Choose either a requested count or a slice spacing.
 3. Optionally enable the second slice direction and set its distribution and Euler rotation independently. In **Omit slices (A)** or **Omit slices (B)**, enter optional 1-based slice numbers/ranges such as `2,5-7` to skip.
 4. Preview the slices. Review the returned diagnostics for empty/invalid sections and thin-profile warnings. The preview creates temporary slabs in the design; closing the preview discards them.
-5. To export, choose a stock sheet preset or enter custom dimensions, choose an output mode, and run the plugin.
+5. To export, choose a stock sheet preset or enter custom dimensions, enable the output formats you want, and run the plugin.
+
+Enable **2D layout preview (SVG)** and open `<prefix>-layout.svg` from the exports folder to review the sheets, margins, part labels, and utilization. To write only the preview file, clear the DXF, PDF, and EPS options. Run still performs the normal slice operation in SolidCraft.
+
+The maintainer verified DXF scale and units in LightBurn, closed outlines and layers across representative CAD and laser/CAM software, all three DXF output modes, and PDF and EPS import in CAM software.
+
+**PDF sheets** writes one full-size page per sheet to `<prefix>-all-sheets.pdf`. **EPS sheets** writes a separate `<prefix>-sheet-NNN.eps` for each sheet. Both use red outlines, blue holes, and green part labels. Keep PDF printing at actual size to preserve scale. PDF supports stock up to 5,080 mm per side.
 
 For dense meshes, use **Reduce Mesh** in SolidCraft and enter the reduced copy’s name in the plugin. To repair an open or invalid mesh, use **Convert Mesh** with **Repair** if your SolidCraft version offers it, then select the resulting solid. [SolidCraft mesh commands](https://github.com/tangency-labs/solidcraft/blob/main/docs/features.md#mesh)
 
