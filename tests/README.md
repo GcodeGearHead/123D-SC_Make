@@ -4,7 +4,11 @@ The JSON files exercise the plugin through `solidcraft-cli plugin test` on scrat
 
 `box-coincident-sets.json` checks coincident-slice reuse through the output body count. `box-partial-coincident-sets.json` checks partial overlap between differently spaced sets.
 
+The 6 mm cat case uses the existing attributed cat mesh, uniformly scaled 3× and converted to a solid in SolidCraft. It checks that all 30 requested layers are generated.
+
 The hollowing cases cover a box and a curved concave solid, including Z-only and combined slice rotations so cavity profiles remain present.
+
+The regression cases also cover stock presets, uniform and per-axis sizing, fit tolerance, material utilization, and the contour nesting export mode. Contour clearance and interior label placement have focused Rust tests in `src/lib.rs`. See the [build instructions](../README.md#build-from-source) and [roadmap](../ROADMAP.md).
 
 Run from the repository root after building:
 

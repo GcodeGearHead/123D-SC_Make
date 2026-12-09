@@ -1,0 +1,1 @@
+{"entry":"stack","design":"mesh_profile_gap.sc","params":{"size_mode":"Uniform"},"expect":{"error":"invalid_input","message":"Convert the mesh to a solid"}}

@@ -1,6 +1,8 @@
 # Roadmap
 
-## Available in 0.6.17
+## Available in 0.6.22
+
+The [0.6.22 package](dist/stacked-slice.zip) is included in this repository. The archive passed inspection and all 29 [regression cases](tests/README.md) passed on SolidCraft CLI 0.59.0. The maintainer verified the 0.6.18 desktop dialog. Desktop CAD/CAM validation remains open.
 
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Optionally remove user-picked face(s) and hollow the selected solid inward at a chosen wall thickness before slicing; section profiles preserve the cavity under all slice rotations. Mesh bodies show a prompt to convert to solid first.
@@ -8,9 +10,15 @@
 - Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
 - Preview disconnected section islands as separate bodies.
 - Transform mesh vertices into world coordinates before prechecking slice intersections; skip empty layers and nudge planes away from mesh vertices/edges (0.6.14).
+- Recover failed fitted sections from closed tessellated contours at the same slice plane.
 - Report empty and invalid sections; flag potentially thin profiles using a conservative projected bounding-box estimate. Omit numbered slices independently in either active direction.
 - Optionally add kerf-compensated round dowel holes to the first slice set when the second set is off. The planner seeks two spaced holes per island and shared indexing locations across neighboring slices; islands that cannot meet those conditions are retained, highlighted, and named in warnings.
+- Choose stock-sheet presets and material-thickness profiles, or supply custom values.
+- Resize a solid to a target longest dimension or specific X, Y, and Z dimensions.
+- Set kerf and signed fit tolerance for round dowel holes. Mesh preparation guidance points to SolidCraft’s Reduce Mesh and Convert Mesh commands.
 - Nest profiles using bounding rectangles, with 90-degree rotation, part spacing, and margins. Stock dimensions start at 400 mm and grow to fit the largest part.
+- Optionally compact the rectangular layout using exterior contour clearance checks to save sheets.
+- Report material utilization from exported cut contours and exclude holes from part area. Include each sheet’s percentage in the DXF guide text.
 - Independently enable per-sheet DXFs, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
 - Export outlines, openings and dowel holes, and non-cutting guides on separate color-coded layers. Add part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
 - Move generated slice and dowel features into a `Stacked Slice Output` component within the feature tree while preserving world positions.
@@ -20,7 +28,7 @@
 | Area | Current limitation |
 |---|---|
 | Interlocking | Half-lap slots between slice directions are not implemented. Dowel holes are a separate option and only work with the second direction disabled. |
-| Nesting | Packing uses conservative bounding rectangles; there is no 2D sheet preview or material-utilization report. |
+| Nesting | Contour nesting uses a bounded search and treats internal holes as occupied. There is no 2D sheet preview. |
 | Assembly | DXF labels and mapping are available, but there is no animated, step-by-step 3D assembly guide. |
 | Construction modes | Radial slicing, curved slicing, folded panels, and angled 3D slices are not implemented. |
 | Export | PDF/EPS and sliced STL/OBJ export are not implemented. |
@@ -49,10 +57,10 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Use SolidCraft solid/mesh bodies and allow a body name when a design contains multiple bodies.
 - [x] Accept custom sheet dimensions and margins; start at 400 mm minimum and expand the sheet to fit the largest part.
 - [x] Apply kerf compensation to dowel-hole diameter.
-- [ ] Add reusable stock-sheet presets and material-thickness profiles.
-- [ ] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
-- [ ] Add general kerf/fit-tolerance controls for future joints, and document where compensation is applied.
-- [ ] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
+- [x] Add reusable stock-sheet presets and material-thickness profiles.
+- [x] Add final-size controls for uniform and per-axis scaling where SolidCraft's API permits safe body resizing.
+- [x] Add general kerf/fit-tolerance controls for future joints, and document where compensation is applied.
+- [x] Offer mesh simplification or repair only when supported by SolidCraft, or link to host tools.
 - [x] Add an optional first-step hollowing operation that removes picked face(s), shells the selected solid, and preserves hollow section profiles; prompt to convert mesh bodies first (0.6.17).
 
 #### Phase 3 — Slice controls
@@ -60,7 +68,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional. Euler Z rotates the section plane within its normal direction.
 - [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
 - [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
-- [ ] Add a draggable slice-plane gizmo if SolidCraft supports it; retain numeric Euler controls.
+- [ ] Add a draggable slice-plane gizmo when SolidCraft exposes plugin viewport drag events and lets them update command dialog fields. SolidCraft 0.59.0 and the current public plugin API lack this binding. Use the independent numeric Euler controls and live preview for both slice sets. [SolidCraft plugin API](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#computed-fields-with-an-optional-dialog-hook)
 - [x] Allow users to omit individual slices by 1-based number or range independently for each direction.
 - [x] Report empty/invalid sections and flag potentially thin slices using a conservative bounding-box estimate; structural support analysis remains future work.
 
@@ -71,7 +79,9 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
 - [x] Add centered part and assembly labels, island subassembly suffixes, and a combined-DXF sheet-to-model map.
-- [ ] Implement contour-aware nesting, 2D layout preview, and material-utilization reporting.
+- [x] Report material utilization per sheet and across all exported sheets.
+- [x] Implement optional contour-aware nesting with clearance checks and rectangular fallback.
+- [ ] Add a 2D layout preview.
 - [ ] Verify scale, units, closed outlines, layers, and output modes in representative CAD and laser/CAM software.
 - [ ] Add PDF/EPS output after equivalent export checks.
 
@@ -108,6 +118,16 @@ Keep the current workflow stable while new algorithms are developed behind separ
 
 ## Completed
 
+- [x] Find off-center DXF label positions around concave edges and holes, and rotate labels with their nested parts (included in the 0.6.22 repository package).
+
+- [x] Recover all 30 sections on the scaled, converted cat at 6 mm spacing and thickness (introduced in 0.6.21, included in 0.6.22).
+
+- [x] Add optional contour-aware nesting with clearance checks, rectangular fallback, and sheet-savings reporting (introduced in 0.6.20, included in 0.6.22).
+
+- [x] Report net material utilization in the export result and DXF guides. Exclude cavity regions from hollow DXF part lists so the exported parts match the generated solids (introduced in 0.6.19, included in 0.6.22).
+
+- [x] Add stock and thickness presets, solid final-size controls, dowel fit tolerance, and mesh preparation guidance (introduced in 0.6.18, included in 0.6.22).
+
 - [x] Reuse coincident slice planes across matching direction sets to reduce duplicate geometry work and host calls (0.6.15).
 - [x] Preserve hollow cavities in generated slices, including Z-only rotation; guide mesh users to convert to solid; replace icon with supplied SVG-derived artwork (implemented and packaged in 0.6.17).
 - [x] Single- and two-direction stacked slicing, preview, and DXF export (0.5.0).
@@ -142,7 +162,7 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
    - **Planned:** Folded-panel seam editing and additional joint types.
 
 5. **2D nesting and assembly visualization**
-   - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Contour-aware packing, 2D sheet preview, and material-utilization reporting are not.
+   - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Material-utilization reporting is available. Optional contour-aware packing can reduce sheet count. 2D sheet preview remains open.
    - **Complete:** DXF part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
    - **Planned:** Animated, ordered 3D assembly steps.
 

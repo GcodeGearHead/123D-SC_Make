@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":4,"export_individual":false,"export_combined":true,"export_zip":false,"size_mode":"Uniform","size_longest_mm":80},"expect":{"reply":{"result":{"model_size_mm":[80,64,48],"planned_slices":[4,0]}}}}
