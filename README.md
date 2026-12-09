@@ -12,15 +12,15 @@
 
 ## Project status
 
-Version 0.6.17 preserves hollow cavities in generated slices, supports Z-only slice rotation with hollowing, and asks users to convert mesh bodies to solids before hollowing. It also replaces the plugin icon with an optimized version of the supplied SVG. The plugin provides independent stacked-slice sets, optional dowel-hole connections, per-direction slice omission, section diagnostics, transformed-mesh prechecks, coincident-plane reuse, labeled parts, and three DXF output modes. Slot cutting remains disabled. Nesting is still based on bounding rectangles, and there is no 2D sheet preview. Curved and radial slicing, folded panels, and animated assembly guidance remain future work.
+The checked-in 0.6.22 package adds stock and material presets, final sizing for solid bodies, dowel fit tolerance, optional contour nesting, and material-utilization reporting. It also recovers failed fitted sections from closed tessellated contours and finds off-center label positions around edges and holes. The core workflow supports two independent slice directions, face-selected hollowing, live slice preview, and three DXF output modes.
 
-See [ROADMAP.md](ROADMAP.md) for planned work.
+See the [roadmap](ROADMAP.md) for completed and planned work, and the [regression cases](tests/README.md) for validation details.
 
 ## Download and install
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.17 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.22 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
 3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
 
@@ -31,9 +31,13 @@ SolidCraft 0.55.0 or later is required.
 - Calculates automatic spacing from the body's projected extent and shows the maximum possible slice count. Spacing cannot be less than the material thickness.
 - Previews disconnected cross-section islands as separate bodies.
 - Transforms mesh vertices from component-local into world coordinates before checking intersections; skips layers that miss the model and nudges planes slightly when they coincide with mesh vertices or edges.
+- If a fitted section fails, retries from the intersecting triangles at the same slice plane when they form closed loops.
 - Reports empty and invalid sections and flags slices whose projected profile span is thinner than the material thickness. Thinness uses a conservative estimate from each generated slab's bounding box and is a warning, not a full structural or manufacturability check. Enter 1-based slice numbers or ranges to omit independently in each active direction, for example `2,5-7`.
 - Optionally adds kerf-compensated round dowel holes to the first slice set when the second set is disabled. It plans two spaced holes per island where geometry allows, looks for shared indexing holes across neighboring slices, and keeps and highlights islands that cannot meet those conditions.
+- Set **Laser kerf** to the full cut width and **Joint fit tolerance** to a signed diameter adjustment. The dowel cut diameter is dowel diameter plus fit tolerance minus kerf. Positive fit tolerance loosens the fit. Negative fit tolerance tightens it. These controls currently affect dowel holes only.
 - Packs slice profiles using bounding rectangles, permits 90-degree rotation, and observes part spacing and sheet margins. Stock size starts at 400 mm and expands as needed to fit the largest part.
+- Choose **Nesting method → contours** to try packing parts closer together while preserving clearance and sheet margins. It checks supported exterior contours at 0° and 90°, uses bounding rectangles for other shapes, and treats internal holes as occupied. The search keeps a change only when it saves a sheet. The export result includes the number of sheets saved.
+- Reports material utilization in the export result and on each DXF’s GUIDE layer. The percentage uses the full stock area, including margins, and subtracts cutouts and dowel holes from part area. Sheets with unclosed cut contours report utilization as unavailable.
 - Independently enables three export modes by default: separate DXFs per sheet, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
 - Writes outlines on the red `OUTLINE` layer, openings and dowel holes on the blue `HOLES` layer, and non-cutting labels on `GUIDE`. Labels use assembly identifiers such as `A-1`, `B-1`, and island suffixes such as `A-1.1`; the combined DXF includes a sheet-to-model map.
 - Moves generated slice and dowel features into a `Stacked Slice Output` component while preserving their world positions.
@@ -42,17 +46,19 @@ SolidCraft 0.55.0 or later is required.
 
 ## Current limits
 
-Nesting uses conservative part bounding rectangles rather than contour-aware packing. The plugin does not preview the 2D sheet layout, report material utilization, or provide animated assembly steps. PDF/EPS and sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices are not implemented.
+Rectangular nesting is the default. Contour nesting uses a bounded search and may miss layouts that would use fewer sheets. The plugin does not preview the 2D sheet layout or provide animated assembly steps. PDF/EPS and sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices are not implemented.
 
 ![SolidCraft plugin preview](assets/images/App_Preview.png)
 
 ## Use the plugin
 
 1. Open a design containing one solid or mesh. If it contains more than one body, enter the body name in the plugin dialog.
-2. To hollow the model first, enable **Hollow model before slicing**, pick the face(s) to remove, and set the inward wall thickness. Then set the material thickness and first slice direction. Choose either a requested count or a slice spacing.
+2. To hollow the model first, enable **Hollow model before slicing**, pick the face(s) to remove, and set the inward wall thickness. Set **Final model size** to **Uniform** to specify the solid’s longest dimension or **Per axis** to specify its X, Y, and Z dimensions. Scaling is about the original bounding-box center. Running the command adds a Scale feature to the source solid after hollowing, so it also scales the wall thickness. Then choose a material-thickness profile or enter a custom thickness, and set the first slice direction. Choose either a requested count or a slice spacing.
 3. Optionally enable the second slice direction and set its distribution and Euler rotation independently. In **Omit slices (A)** or **Omit slices (B)**, enter optional 1-based slice numbers/ranges such as `2,5-7` to skip.
 4. Preview the slices. Review the returned diagnostics for empty/invalid sections and thin-profile warnings. The preview creates temporary slabs in the design; closing the preview discards them.
-5. To export, enter the stock sheet width and height, choose an output mode, and run the plugin.
+5. To export, choose a stock sheet preset or enter custom dimensions, choose an output mode, and run the plugin.
+
+For dense meshes, use **Reduce Mesh** in SolidCraft and enter the reduced copy’s name in the plugin. To repair an open or invalid mesh, use **Convert Mesh** with **Repair** if your SolidCraft version offers it, then select the resulting solid. [SolidCraft mesh commands](https://github.com/tangency-labs/solidcraft/blob/main/docs/features.md#mesh)
 
 The spacing for either set cannot be less than the material thickness. Euler rotations are applied about world X, then Y, then Z. Z also turns the section plane frame around its normal. A single enabled direction produces only that slice set.
 

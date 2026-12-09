@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":4,"export_individual":false,"export_combined":true,"export_zip":false},"expect":{"reply":{"result":{"material_utilization":{"part_area_mm2":32000,"stock_area_mm2":160000,"percent":20,"per_sheet":[{"sheet":1,"part_area_mm2":32000,"stock_area_mm2":160000,"percent":20}]}}}}}

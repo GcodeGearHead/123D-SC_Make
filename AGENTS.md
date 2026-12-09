@@ -23,7 +23,7 @@ Use the installed target release's documentation and schemas when they differ fr
 
 ## Current product state
 
-Version 0.6.17 provides stacked slicing in one or two independently configured directions, optional face-selected hollowing for solid bodies, per-direction slice omission, world-aligned mesh-section prechecks, empty/invalid-section diagnostics, conservative thin-profile warnings, coincident-plane reuse, bounding-rectangle sheet nesting, three DXF output modes, labeled parts, optional round dowel holes for the first slice set, and the supplied SVG-derived icon. Automatic slot cutting is disabled. The two slice sets do not interlock. Radial, curved, folded-panel, and 3D-slice modes are future work.
+The checked-in 0.6.22 package provides independent stacked slicing, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, and three DXF output modes. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
 
 Preserve this stable workflow while adding features. Keep experimental algorithms opt-in until their geometry, preview, assembly behavior, and exports have been validated. Do not describe a planned or partially implemented feature as available.
 

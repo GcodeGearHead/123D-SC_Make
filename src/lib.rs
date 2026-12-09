@@ -71,7 +71,7 @@ struct Placement {
     rotate: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PackSheet {
     placements: Vec<Placement>,
     row_x: f64,
@@ -135,12 +135,24 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 .unwrap_or(false);
         patches.insert("connect_slices".into(), json!({"visible": !second_enabled}));
         patches.insert("rod_diameter_mm".into(), json!({"visible": dowels_enabled, "hint": if dowels_enabled { "Preview keeps every slice; unreachable slices are red and their numbers appear in the warning." } else { "" }}));
-        patches.insert("kerf_mm".into(), json!({"visible": dowels_enabled}));
-        let Some(thickness) = values
-            .get("material_thickness_mm")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-        else {
+        let custom_material = preset(&values, "material_profile") == "Custom";
+        let custom_sheet = preset(&values, "sheet_preset") == "Custom";
+        patches.insert(
+            "material_thickness_mm".into(),
+            json!({"visible": custom_material}),
+        );
+        for field in ["sheet_width_mm", "sheet_height_mm"] {
+            patches.insert(field.into(), json!({"visible": custom_sheet}));
+        }
+        let mode = size_mode(&values);
+        patches.insert(
+            "size_longest_mm".into(),
+            json!({"visible": mode == "Uniform"}),
+        );
+        for field in SIZE_AXES {
+            patches.insert(field.into(), json!({"visible": mode == "Per axis"}));
+        }
+        let Ok(thickness) = material_thickness(&values) else {
             return Ok(Value::Object(patches).to_string());
         };
         let body_name = values
@@ -183,6 +195,9 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         let Some(body) = body else {
             return Ok(Value::Object(patches).to_string());
         };
+        if is_mesh_body(body) {
+            patches.insert("body".into(), json!({"hint": "In SolidCraft, use Reduce Mesh for a dense mesh, or Convert Mesh with Repair when available. Select the resulting body here."}));
+        }
         if values
             .get("hollow_model")
             .and_then(Value::as_bool)
@@ -193,6 +208,18 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
         }
         let Ok((min, max)) = bbox(body) else {
             return Ok(Value::Object(patches).to_string());
+        };
+        let (min, max) = if let Ok(Some(factors)) = size_factors(&values, body) {
+            let half = std::array::from_fn::<_, 3, _>(|axis| {
+                (max[axis] - min[axis]) * factors[axis] / 2.0
+            });
+            let center = bbox_center(min, max);
+            (
+                std::array::from_fn(|axis| center[axis] - half[axis]),
+                std::array::from_fn(|axis| center[axis] + half[axis]),
+            )
+        } else {
+            (min, max)
         };
         let direction1 = euler_direction(
             &values,
@@ -309,6 +336,89 @@ struct SliceDiagnostic {
     detail: String,
 }
 
+fn preset<'a>(params: &'a Value, field: &str) -> &'a str {
+    params
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or("Custom")
+}
+
+fn material_thickness(params: &Value) -> Result<f64, PluginError> {
+    match preset(params, "material_profile") {
+        "Custom" => positive(params, "material_thickness_mm", 3.0),
+        "3 mm" => Ok(3.0),
+        "6 mm" => Ok(6.0),
+        "9 mm" => Ok(9.0),
+        "12 mm" => Ok(12.0),
+        "18 mm" => Ok(18.0),
+        _ => Err(invalid("material_profile", "unknown thickness profile")),
+    }
+}
+
+fn stock_sheet_size(params: &Value) -> Result<(f64, f64), PluginError> {
+    match preset(params, "sheet_preset") {
+        "Custom" => Ok((
+            positive(params, "sheet_width_mm", 400.0)?.max(400.0),
+            positive(params, "sheet_height_mm", 400.0)?.max(400.0),
+        )),
+        "400 × 400 mm" => Ok((400.0, 400.0)),
+        "600 × 400 mm" => Ok((600.0, 400.0)),
+        "600 × 600 mm" => Ok((600.0, 600.0)),
+        "1220 × 2440 mm" => Ok((1220.0, 2440.0)),
+        _ => Err(invalid("sheet_preset", "unknown stock sheet preset")),
+    }
+}
+
+const SIZE_AXES: [&str; 3] = ["size_x_mm", "size_y_mm", "size_z_mm"];
+
+fn size_mode(params: &Value) -> &str {
+    params
+        .get("size_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("Original")
+}
+
+fn bbox_center(min: [f64; 3], max: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| min[axis] * 0.5 + max[axis] * 0.5)
+}
+
+fn size_factors(params: &Value, body: &Value) -> Result<Option<[f64; 3]>, PluginError> {
+    let mode = size_mode(params);
+    if mode == "Original" {
+        return Ok(None);
+    }
+    if is_mesh_body(body) {
+        return Err(invalid(
+            "size_mode",
+            "Convert the mesh to a solid in SolidCraft before resizing.",
+        ));
+    }
+    let (min, max) = bbox(body)?;
+    let extents = std::array::from_fn::<_, 3, _>(|axis| max[axis] - min[axis]);
+    let factors = match mode {
+        "Uniform" => {
+            let longest = extents.into_iter().fold(0.0, f64::max);
+            [positive(params, "size_longest_mm", 100.0)? / longest; 3]
+        }
+        "Per axis" => [
+            positive(params, SIZE_AXES[0], 100.0)? / extents[0],
+            positive(params, SIZE_AXES[1], 100.0)? / extents[1],
+            positive(params, SIZE_AXES[2], 100.0)? / extents[2],
+        ],
+        _ => return Err(invalid("size_mode", "unknown model sizing mode")),
+    };
+    if factors
+        .iter()
+        .any(|factor| !factor.is_finite() || *factor <= 0.0)
+    {
+        return Err(invalid(
+            "size_mode",
+            "body bounds and target sizes must produce finite positive scale factors",
+        ));
+    }
+    Ok(Some(factors))
+}
+
 fn run_stack(params: &Value) -> Result<String, PluginError> {
     let mut created = Vec::new();
     let result = run_stack_work(params, &mut created);
@@ -323,7 +433,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .get("preview")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let thickness = positive(params, "material_thickness_mm", 3.0)?;
+    let thickness = material_thickness(params)?;
     let second_enabled = params
         .get("set2_enabled")
         .and_then(Value::as_bool)
@@ -338,16 +448,13 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     } else {
         3.0
     };
-    let kerf = if connect_slices {
-        nonnegative(params, "kerf_mm", 0.05)?
-    } else {
-        0.0
-    };
-    let hole_diameter = rod_diameter - kerf;
-    if connect_slices && hole_diameter <= 0.0 {
+    let kerf = nonnegative(params, "kerf_mm", 0.05)?;
+    let fit_tolerance = number(params, "fit_tolerance_mm", 0.0)?;
+    let hole_diameter = rod_diameter + fit_tolerance - kerf;
+    if connect_slices && (!hole_diameter.is_finite() || hole_diameter <= 0.0) {
         return Err(invalid(
-            "kerf_mm",
-            "kerf must be smaller than the dowel diameter",
+            "fit_tolerance_mm",
+            "dowel diameter plus fit tolerance minus kerf must be finite and greater than zero",
         ));
     }
     let direction1 = slice_direction(params)?;
@@ -393,6 +500,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("body", "body has no name"))?;
     let body_name = body_name.to_string();
+    let scale = size_factors(params, body)?;
     let hollowed = params
         .get("hollow_model")
         .and_then(Value::as_bool)
@@ -444,7 +552,26 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             }),
         )?;
     }
-    let design = if hollowed {
+    let expected_size = if let Some(factors) = scale {
+        let (min, max) = bbox(body)?;
+        let mut scale_params = json!({
+            "bodies": [&body_name],
+            "origin": bbox_center(min, max),
+            "name": "Scale model to final size"
+        });
+        if size_mode(params) == "Uniform" {
+            scale_params["factor"] = json!(factors[0]);
+        } else {
+            scale_params["factors"] = json!(factors);
+        }
+        run_json("solid.scale", scale_params)?;
+        Some(std::array::from_fn::<_, 3, _>(|axis| {
+            (max[axis] - min[axis]) * factors[axis]
+        }))
+    } else {
+        None
+    };
+    let design = if hollowed || scale.is_some() {
         run_json(
             "document.inspect",
             json!({"bodies": true, "measure": true, "timeline": false}),
@@ -455,30 +582,32 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let bodies = design
         .get("bodies")
         .and_then(Value::as_array)
-        .ok_or_else(|| {
-            invalid(
-                "body",
-                "SolidCraft did not return body bounds after hollowing",
-            )
-        })?;
+        .ok_or_else(|| invalid("body", "SolidCraft did not return prepared body bounds"))?;
     let body = bodies
         .iter()
         .find(|body| body.get("name").and_then(Value::as_str) == Some(&body_name))
         .ok_or_else(|| {
             invalid(
                 "body",
-                format!("body `{body_name}` was not found after hollowing"),
+                format!("body `{body_name}` was not found after model preparation"),
             )
         })?;
-    let mesh_value = run_json("model.mesh", json!({"body":&body_name,"tolerance":0.05}))?;
     let (min, max) = bbox(body)?;
+    let model_size = std::array::from_fn::<_, 3, _>(|axis| max[axis] - min[axis]);
+    if let Some(expected) = expected_size {
+        if model_size.iter().zip(expected).any(|(actual, target)| {
+            !actual.is_finite() || (actual - target).abs() > 1e-6 * target.max(1.0)
+        }) {
+            return Err(invalid(
+                "size_mode",
+                "SolidCraft did not produce the requested world dimensions for this body",
+            ));
+        }
+    }
+    let mesh_value = run_json("model.mesh", json!({"body":&body_name,"tolerance":0.05}))?;
     let components = run_json("component.list", json!({"bodies":true,"compact":false}))?;
     let mesh = mesh_geometry(&mesh_value, &components, min, max)?;
-    let slice_center = [
-        (min[0] + max[0]) / 2.0,
-        (min[1] + max[1]) / 2.0,
-        (min[2] + max[2]) / 2.0,
-    ];
+    let slice_center = bbox_center(min, max);
     let (slice_axis_low, slice_axis_high) = projected_bounds(min, max, direction1);
     let (positions1, effective1) = slice_positions(
         params,
@@ -650,11 +779,10 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             )?;
         }
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands)}).to_string());
+        return Ok(json!({"preview": true, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands)}).to_string());
     }
 
-    let requested_sheet_width = positive(params, "sheet_width_mm", 400.0)?.max(400.0);
-    let requested_sheet_height = positive(params, "sheet_height_mm", 400.0)?.max(400.0);
+    let (requested_sheet_width, requested_sheet_height) = stock_sheet_size(params)?;
     let margin = nonnegative(params, "sheet_margin_mm", 5.0)?;
     let part_spacing = nonnegative(params, "part_spacing_mm", 1.0)?;
     let export_individual = params
@@ -723,25 +851,19 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                     }
                 }
                 let label_profile = profile_segments(&part)?;
-                let mut label_height = 20.0;
-                let mut label_center = [
-                    (part.min_x + part.max_x) / 2.0,
-                    (part.min_y + part.max_y) / 2.0,
-                ];
-                while label_height > 5.0
-                    && !label_fits(&part.label, label_center, label_height, &label_profile)
-                {
-                    label_height = (label_height - 0.5).max(5.0);
-                }
-                if !label_fits(&part.label, label_center, label_height, &label_profile) {
-                    let label_width = label_width_mm(&part.label, label_height);
-                    label_center = [
-                        part.max_x + 2.0 + label_width / 2.0,
-                        part.min_y - 2.0 - label_height / 2.0,
-                    ];
-                    part.max_x = label_center[0] + label_width / 2.0;
-                    part.min_y = label_center[1] - label_height / 2.0;
-                }
+                let (label_center, label_height) =
+                    if let Some(label) = interior_label(&part.label, &label_profile) {
+                        label
+                    } else {
+                        let label_width = label_width_mm(&part.label, MIN_LABEL_HEIGHT);
+                        let center = [
+                            part.max_x + 2.0 + label_width / 2.0,
+                            part.min_y - 2.0 - MIN_LABEL_HEIGHT / 2.0,
+                        ];
+                        part.max_x = center[0] + label_width / 2.0;
+                        part.min_y = center[1] - MIN_LABEL_HEIGHT / 2.0;
+                        (center, MIN_LABEL_HEIGHT)
+                    };
                 part.entities
                     .push(text_entity(&part.label, label_center, label_height));
                 parts.push(part);
@@ -761,7 +883,34 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let sheet_height = requested_sheet_height.max(min_slice_height).max(400.0);
     let usable_width = sheet_width - 2.0 * margin;
     let usable_height = sheet_height - 2.0 * margin;
-    let sheets = pack_parts(parts, usable_width, usable_height, margin, part_spacing)?;
+    let nesting_method = params
+        .get("nesting_method")
+        .and_then(Value::as_str)
+        .unwrap_or("rectangles");
+    let mut sheets = pack_parts(parts, usable_width, usable_height, margin, part_spacing)?;
+    let rectangle_sheet_count = sheets.len();
+    match nesting_method {
+        "rectangles" => {}
+        "contours" => compact_sheets(
+            &mut sheets,
+            usable_width,
+            usable_height,
+            margin,
+            part_spacing,
+        ),
+        _ => return Err(invalid("nesting_method", "unknown nesting method")),
+    }
+    let stock_area = sheet_width * sheet_height;
+    let sheet_usage: Vec<_> = sheets
+        .iter()
+        .map(|sheet| {
+            sheet.placements.iter().try_fold(0.0, |area, placement| {
+                Some(area + part_material_area(&placement.part)?)
+            })
+        })
+        .collect();
+    let total_area = sheet_usage.iter().copied().sum::<Option<f64>>();
+    let total_stock_area = stock_area * sheets.len() as f64;
     let individual_files = || {
         sheets
             .iter()
@@ -769,7 +918,12 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             .map(|(i, s)| {
                 (
                     format!("{prefix}-sheet-{:03}.dxf", i + 1),
-                    single_sheet_dxf(s, i + 1, sheets.len()),
+                    single_sheet_dxf(
+                        s,
+                        i + 1,
+                        sheets.len(),
+                        utilization_percent(sheet_usage[i], stock_area),
+                    ),
                 )
             })
             .collect::<Vec<_>>()
@@ -788,6 +942,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                 direction1,
                 direction2,
                 second_enabled,
+                &sheet_usage,
             ),
         ));
     }
@@ -814,10 +969,24 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     Ok(json!({
         "body": body_name, "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
         "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
+        "model_size_mm": model_size,
         "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
-        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "dowel_holes": dowel_placement.plans.len(),
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
         "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands),
         "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_formats": {"individual": export_individual, "combined": export_combined, "zip": export_zip},
+        "nesting_method": nesting_method,
+        "nesting_sheets_saved": rectangle_sheet_count - sheets.len(),
+        "material_utilization": {
+            "part_area_mm2": total_area,
+            "stock_area_mm2": total_stock_area,
+            "percent": utilization_percent(total_area, total_stock_area),
+            "per_sheet": sheet_usage.iter().enumerate().map(|(i, area)| json!({
+                "sheet": i + 1,
+                "part_area_mm2": area,
+                "stock_area_mm2": stock_area,
+                "percent": utilization_percent(*area, stock_area)
+            })).collect::<Vec<_>>(),
+        },
         "empty_sections_skipped": slice_diagnostics.iter().filter(|d| d.kind == "empty").count() + skipped, "files": outputs.iter().map(|(name,_)| name).collect::<Vec<_>>(),
         "output": "independent cross-section slices nested on user-sized stock sheets"
     }).to_string())
@@ -1124,6 +1293,100 @@ fn mesh_plane_crosses_triangles(mesh: &MeshGeometry, normal: [f64; 3], offset: f
     })
 }
 
+// Stitch triangle-plane intersections without bridging open or branched contours.
+fn mesh_section_loops(
+    mesh: &MeshGeometry,
+    normal: [f64; 3],
+    axes: ([f64; 3], [f64; 3]),
+    offset: f64,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    const JOIN_MM: f64 = 1e-5;
+    let distances: Vec<_> = mesh
+        .positions
+        .iter()
+        .map(|&point| dot(point, normal) - offset)
+        .collect();
+    let mut points = Vec::<[f64; 2]>::new();
+    let mut neighbors = Vec::<Vec<usize>>::new();
+    let mut cells = std::collections::BTreeMap::<(i64, i64), Vec<usize>>::new();
+    for triangle in &mesh.triangles {
+        let distances = triangle.map(|index| distances[index]);
+        if distances.iter().all(|d| *d >= 0.0) || distances.iter().all(|d| *d <= 0.0) {
+            continue;
+        }
+        let mut edge = Vec::with_capacity(2);
+        for i in 0..3 {
+            let j = (i + 1) % 3;
+            if (distances[i] < 0.0) == (distances[j] < 0.0) {
+                continue;
+            }
+            let a = mesh.positions[triangle[i]];
+            let b = mesh.positions[triangle[j]];
+            let fraction = distances[i] / (distances[i] - distances[j]);
+            let world = std::array::from_fn(|axis| a[axis] + fraction * (b[axis] - a[axis]));
+            let point = [dot(world, axes.0), dot(world, axes.1)];
+            let x = (point[0] / JOIN_MM).floor() as i64;
+            let y = (point[1] / JOIN_MM).floor() as i64;
+            let existing = (-1..=1)
+                .flat_map(|dx| (-1..=1).map(move |dy| (x.saturating_add(dx), y.saturating_add(dy))))
+                .filter_map(|cell| cells.get(&cell))
+                .flatten()
+                .copied()
+                .find(|&index| distance2(points[index], point) <= JOIN_MM * JOIN_MM);
+            let index = existing.unwrap_or_else(|| {
+                let index = points.len();
+                points.push(point);
+                neighbors.push(Vec::with_capacity(2));
+                cells.entry((x, y)).or_default().push(index);
+                index
+            });
+            edge.push(index);
+        }
+        let [a, b] = edge.as_slice() else { return None };
+        if a != b && !neighbors[*a].contains(b) {
+            neighbors[*a].push(*b);
+            neighbors[*b].push(*a);
+        }
+    }
+    if neighbors
+        .iter()
+        .any(|links| !links.is_empty() && links.len() != 2)
+    {
+        return None;
+    }
+    let mut loops = Vec::new();
+    let mut visited = vec![false; points.len()];
+    for start in 0..points.len() {
+        if visited[start] || neighbors[start].is_empty() {
+            continue;
+        }
+        let mut contour = vec![points[start]];
+        visited[start] = true;
+        let (mut previous, mut next) = (start, neighbors[start][0]);
+        while next != start {
+            if visited[next] {
+                return None;
+            }
+            visited[next] = true;
+            contour.push(points[next]);
+            let links = &neighbors[next];
+            (previous, next) = (
+                next,
+                if links[0] == previous {
+                    links[1]
+                } else {
+                    links[0]
+                },
+            );
+        }
+        if contour.len() < 3 {
+            return None;
+        }
+        loops.push(contour);
+    }
+    (!loops.is_empty()).then_some(loops)
+}
+
 fn parse_slice_omissions(
     params: &Value,
     key: &str,
@@ -1360,7 +1623,7 @@ fn create_slice_set(
             });
             continue;
         }
-        let result = create_slice(
+        let mut result = create_slice(
             source,
             normal,
             axes,
@@ -1373,7 +1636,27 @@ fn create_slice_set(
             created,
             sketches,
             generated_features,
+            None,
         );
+        if matches!(&result, Ok(None)) || result.as_ref().is_err_and(is_invalid_section_error) {
+            if let Some(loops) = mesh_section_loops(mesh, normal, axes, safe_offset) {
+                result = create_slice(
+                    source,
+                    normal,
+                    axes,
+                    safe_offset,
+                    thickness,
+                    &name,
+                    capture,
+                    hollowed,
+                    slice_number,
+                    created,
+                    sketches,
+                    generated_features,
+                    Some(&loops),
+                );
+            }
+        }
         match result {
             Ok(Some((profile, islands, body_names))) => slices.push(SliceBody {
                 slice_number,
@@ -1415,6 +1698,7 @@ fn create_slice(
     created: &mut Vec<String>,
     sketches: &mut Vec<String>,
     generated_features: &mut Vec<String>,
+    mesh_loops: Option<&[Vec<[f64; 2]>]>,
 ) -> Result<Option<(Option<DxfPart>, Vec<SliceIsland>, Vec<String>)>, PluginError> {
     let origin = [normal[0] * offset, normal[1] * offset, normal[2] * offset];
     let profile = format!("{name} Profile");
@@ -1422,30 +1706,42 @@ fn create_slice(
         "sketch.create",
         json!({"plane":{"origin":origin,"x_dir":axes.0,"y_dir":axes.1},"name":profile}),
     )?;
-    let fitted = match run_json("sketch.fit_curves_to_section", json!({"body":source})) {
-        Ok(v) => v,
-        Err(e) if is_empty_section_error(&e) => {
+    if let Some(loops) = mesh_loops {
+        for points in loops {
+            if let Err(error) = run_json(
+                "sketch.line",
+                json!({"points": points, "closed": true, "infer": false}),
+            ) {
+                let _ = commands::run("sketch.cancel", "{}");
+                return Err(error);
+            }
+        }
+    } else {
+        let fitted = match run_json("sketch.fit_curves_to_section", json!({"body":source})) {
+            Ok(v) => v,
+            Err(e) if is_empty_section_error(&e) => {
+                let _ = commands::run("sketch.cancel", "{}");
+                return Ok(None);
+            }
+            Err(e) => {
+                let _ = commands::run("sketch.cancel", "{}");
+                return Err(e);
+            }
+        };
+        if fitted
+            .pointer("/created/curves")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0)
+            == 0
+        {
             let _ = commands::run("sketch.cancel", "{}");
             return Ok(None);
         }
-        Err(e) => {
+        if let Err(e) = repair_section_profile(&profile) {
             let _ = commands::run("sketch.cancel", "{}");
             return Err(e);
         }
-    };
-    if fitted
-        .pointer("/created/curves")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0)
-        == 0
-    {
-        let _ = commands::run("sketch.cancel", "{}");
-        return Ok(None);
-    }
-    if let Err(e) = repair_section_profile(&profile) {
-        let _ = commands::run("sketch.cancel", "{}");
-        return Err(e);
     }
     let detail = if capture || hollowed {
         match run_json("sketch.inspect", json!({"sketch":profile})) {
@@ -1474,7 +1770,11 @@ fn create_slice(
         None
     };
     let (section, island_parts) = if capture {
-        match sketch_profile_parts(detail.as_ref().unwrap(), index) {
+        match sketch_profile_parts(
+            detail.as_ref().unwrap(),
+            index,
+            material_profiles.as_deref(),
+        ) {
             Ok(parts) => parts,
             Err(e) => {
                 let _ = commands::run("sketch.cancel", "{}");
@@ -1731,6 +2031,7 @@ fn delete_bodies(names: &[String]) -> Result<(), PluginError> {
 fn sketch_profile_parts(
     detail: &Value,
     slice: usize,
+    material_profiles: Option<&[usize]>,
 ) -> Result<(Option<DxfPart>, Vec<DxfPart>), PluginError> {
     let curves = detail
         .get("curves")
@@ -1744,7 +2045,14 @@ fn sketch_profile_parts(
     let mut all_outer_ids = std::collections::HashSet::new();
     let mut all_hole_ids = std::collections::HashSet::new();
     let mut islands = Vec::new();
-    for group in &profile_groups {
+    for (index, group) in profile_groups.iter().enumerate() {
+        let profile_index = group
+            .get("index")
+            .and_then(Value::as_u64)
+            .map_or(index, |value| value as usize);
+        if material_profiles.is_some_and(|indices| !indices.contains(&profile_index)) {
+            continue;
+        }
         let mut outer_ids = std::collections::HashSet::new();
         let mut hole_ids = std::collections::HashSet::new();
         if let Some(ids) = group.get("curves") {
@@ -2058,6 +2366,54 @@ fn text_entity(text: &str, at: [f64; 2], height: f64) -> DxfEntity {
 
 fn label_width_mm(text: &str, height: f64) -> f64 {
     text.chars().count() as f64 * height * 0.65
+}
+
+const MIN_LABEL_HEIGHT: f64 = 5.0;
+const MAX_LABEL_HEIGHT: f64 = 20.0;
+
+fn interior_label(text: &str, profile: &SliceProfile) -> Option<([f64; 2], f64)> {
+    let center = [
+        (profile.min_x + profile.max_x) / 2.0,
+        (profile.min_y + profile.max_y) / 2.0,
+    ];
+    let fit_height = |at| {
+        let mut height = MIN_LABEL_HEIGHT;
+        // Search the original half-millimetre text sizes.
+        for step in (0..5).rev() {
+            let candidate = height + 0.5 * (1 << step) as f64;
+            if candidate <= MAX_LABEL_HEIGHT && label_fits(text, at, candidate, profile) {
+                height = candidate;
+            }
+        }
+        height
+    };
+    if label_fits(text, center, MIN_LABEL_HEIGHT, profile) {
+        return Some((center, fit_height(center)));
+    }
+    let half_w = label_width_mm(text, MIN_LABEL_HEIGHT) / 2.0 + 1.0;
+    let half_h = MIN_LABEL_HEIGHT / 2.0 + 1.0;
+    let left = profile.min_x + half_w;
+    let bottom = profile.min_y + half_h;
+    let width = profile.max_x - half_w - left;
+    let height = profile.max_y - half_h - bottom;
+    if width < 0.0 || height < 0.0 {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    const STEPS: usize = 20;
+    for row in 0..=STEPS {
+        for col in 0..=STEPS {
+            candidates.push([
+                left + width * col as f64 / STEPS as f64,
+                bottom + height * row as f64 / STEPS as f64,
+            ]);
+        }
+    }
+    candidates.sort_by(|a, b| distance2(*a, center).total_cmp(&distance2(*b, center)));
+    candidates
+        .into_iter()
+        .find(|&at| label_fits(text, at, MIN_LABEL_HEIGHT, profile))
+        .map(|at| (at, fit_height(at)))
 }
 
 fn label_fits(text: &str, center: [f64; 2], height: f64, profile: &SliceProfile) -> bool {
@@ -2568,9 +2924,11 @@ fn unconnected_slice_numbers(unconnected: &[usize], islands: &[DowelIsland]) -> 
     result
 }
 
-fn profile_segments(part: &DxfPart) -> Result<SliceProfile, PluginError> {
+fn boundary_segments<'a>(
+    entities: impl IntoIterator<Item = &'a DxfEntity>,
+) -> Result<Vec<BoundarySegment>, PluginError> {
     let mut segments = Vec::new();
-    for entity in &part.entities {
+    for entity in entities {
         let val = |code| {
             entity
                 .pairs
@@ -2632,7 +2990,11 @@ fn profile_segments(part: &DxfPart) -> Result<SliceProfile, PluginError> {
                 } else {
                     360.0
                 };
-                let sweep = (end - start).rem_euclid(360.0);
+                let sweep = if entity.kind == "CIRCLE" {
+                    360.0
+                } else {
+                    (end - start).rem_euclid(360.0)
+                };
                 let n = ((sweep / 5.0).ceil() as usize).max(1);
                 let mut last = None;
                 for i in 0..=n {
@@ -2651,6 +3013,11 @@ fn profile_segments(part: &DxfPart) -> Result<SliceProfile, PluginError> {
             }
         }
     }
+    Ok(segments)
+}
+
+fn profile_segments(part: &DxfPart) -> Result<SliceProfile, PluginError> {
+    let segments = boundary_segments(&part.entities)?;
     if segments.is_empty() {
         return Err(PluginError::Unsupported(
             "Slice outline contains no usable boundary geometry".into(),
@@ -2846,6 +3213,244 @@ fn try_place(
     None
 }
 
+struct NestingShape {
+    edges: Vec<BoundarySegment>,
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+fn nesting_outline(part: &DxfPart) -> Vec<BoundarySegment> {
+    let mut exterior = part
+        .entities
+        .iter()
+        .filter(|entity| entity.layer == "OUTLINE");
+    let mut edges = boundary_segments(
+        exterior
+            .clone()
+            .filter(|entity| matches!(entity.kind.as_str(), "LINE" | "LWPOLYLINE")),
+    )
+    .unwrap_or_default();
+    let bounds = [
+        [part.min_x, part.min_y],
+        [part.max_x, part.min_y],
+        [part.max_x, part.max_y],
+        [part.min_x, part.max_y],
+    ];
+    let rectangle = || {
+        (0..4)
+            .map(|i| BoundarySegment {
+                a: bounds[i],
+                b: bounds[(i + 1) % 4],
+            })
+            .collect()
+    };
+    if !(3..=72).contains(&edges.len())
+        || exterior.any(|entity| !matches!(entity.kind.as_str(), "LINE" | "LWPOLYLINE"))
+        // A part with a guide label outside its outline has expanded bounds.
+        || [part.min_x, part.max_x].into_iter().any(|x| {
+            !edges.iter().flat_map(|edge| [edge.a, edge.b]).any(|point| (point[0] - x).abs() <= 1e-8)
+        })
+        || [part.min_y, part.max_y].into_iter().any(|y| {
+            !edges.iter().flat_map(|edge| [edge.a, edge.b]).any(|point| (point[1] - y).abs() <= 1e-8)
+        })
+    {
+        return rectangle();
+    }
+    let first = edges.pop().unwrap();
+    let start = first.a;
+    let mut end = first.b;
+    let mut ordered = vec![first];
+    while distance2(start, end) > 1e-12 {
+        let Some(i) = edges
+            .iter()
+            .position(|edge| distance2(edge.a, end) <= 1e-12 || distance2(edge.b, end) <= 1e-12)
+        else {
+            return rectangle();
+        };
+        let edge = edges.swap_remove(i);
+        let next = if distance2(edge.a, end) <= 1e-12 {
+            edge.b
+        } else {
+            edge.a
+        };
+        ordered.push(BoundarySegment { a: end, b: next });
+        end = next;
+    }
+    if !edges.is_empty() {
+        return rectangle();
+    }
+    ordered.last_mut().unwrap().b = start;
+    ordered
+}
+
+fn placed_shape(p: &Placement, outline: &[BoundarySegment]) -> NestingShape {
+    let point = |v| placement_point(p, v);
+    let (w, h) = placement_size(&p.part, p.rotate);
+    NestingShape {
+        edges: outline
+            .iter()
+            .map(|edge| BoundarySegment {
+                a: point(edge.a),
+                b: point(edge.b),
+            })
+            .collect(),
+        min: [p.x, p.y],
+        max: [p.x + w, p.y + h],
+    }
+}
+
+fn placement_size(part: &DxfPart, rotate: bool) -> (f64, f64) {
+    if rotate {
+        (part_height(part), part_width(part))
+    } else {
+        (part_width(part), part_height(part))
+    }
+}
+
+fn placement_point(p: &Placement, [x, y]: [f64; 2]) -> [f64; 2] {
+    if p.rotate {
+        [p.x + (p.part.max_y - y), p.y + (x - p.part.min_x)]
+    } else {
+        [p.x + (x - p.part.min_x), p.y + (y - p.part.min_y)]
+    }
+}
+
+fn point_segment_distance2(p: [f64; 2], edge: &BoundarySegment) -> f64 {
+    let [dx, dy] = [edge.b[0] - edge.a[0], edge.b[1] - edge.a[1]];
+    let t = (((p[0] - edge.a[0]) * dx + (p[1] - edge.a[1]) * dy) / (dx * dx + dy * dy).max(1e-20))
+        .clamp(0.0, 1.0);
+    distance2(p, [edge.a[0] + t * dx, edge.a[1] + t * dy])
+}
+
+fn shapes_clear(a: &NestingShape, b: &NestingShape, gap: f64, budget: &mut usize) -> Option<bool> {
+    let gap = gap + 1e-5;
+    if (0..2).any(|axis| a.min[axis] >= b.max[axis] + gap || b.min[axis] >= a.max[axis] + gap) {
+        return Some(true);
+    }
+    let contains = |edges: &[BoundarySegment], p: [f64; 2]| {
+        edges.iter().fold(false, |inside, edge| {
+            let [x1, y1] = edge.a;
+            let [x2, y2] = edge.b;
+            inside ^ ((y1 > p[1]) != (y2 > p[1]) && p[0] < (x2 - x1) * (p[1] - y1) / (y2 - y1) + x1)
+        })
+    };
+    let gap2 = gap * gap;
+    for left in &a.edges {
+        for right in &b.edges {
+            *budget = budget.checked_sub(1)?;
+            if segments_intersect(left.a, left.b, right.a, right.b)
+                || point_segment_distance2(left.a, right) < gap2
+                || point_segment_distance2(left.b, right) < gap2
+                || point_segment_distance2(right.a, left) < gap2
+                || point_segment_distance2(right.b, left) < gap2
+            {
+                return Some(false);
+            }
+        }
+    }
+    Some(!contains(&a.edges, b.edges[0].a) && !contains(&b.edges, a.edges[0].a))
+}
+
+fn contour_placement(
+    part: &DxfPart,
+    sheet: &PackSheet,
+    width: f64,
+    height: f64,
+    margin: f64,
+    gap: f64,
+    budget: &mut usize,
+) -> Option<Placement> {
+    let outline = nesting_outline(part);
+    let occupied: Vec<_> = sheet
+        .placements
+        .iter()
+        .map(|p| placed_shape(p, &nesting_outline(&p.part)))
+        .collect();
+    let mut candidate = Placement {
+        part: part.clone(),
+        x: margin,
+        y: margin,
+        rotate: false,
+    };
+    for rotate in [false, true] {
+        candidate.rotate = rotate;
+        let (w, h) = placement_size(part, rotate);
+        let (available_x, available_y) = (width - w, height - h);
+        if available_x < 0.0 || available_y < 0.0 {
+            continue;
+        }
+        let offset = gap + 0.01;
+        let mut positions = Vec::new();
+        for row in 0..=8 {
+            for col in 0..=8 {
+                positions.push([
+                    margin + available_x * col as f64 / 8.0,
+                    margin + available_y * row as f64 / 8.0,
+                ]);
+            }
+        }
+        for shape in occupied.iter().take(24) {
+            positions.extend([
+                [shape.max[0] + offset, shape.min[1]],
+                [shape.min[0], shape.max[1] + offset],
+                [shape.min[0] + offset, shape.min[1] + offset],
+                [shape.min[0] - offset, shape.min[1] - offset],
+            ]);
+        }
+        positions.sort_by(|a, b| a[1].total_cmp(&b[1]).then_with(|| a[0].total_cmp(&b[0])));
+        positions.dedup();
+        'positions: for [x, y] in positions {
+            if x < margin || y < margin || x > margin + available_x || y > margin + available_y {
+                continue;
+            }
+            candidate.x = x;
+            candidate.y = y;
+            let shape = placed_shape(&candidate, &outline);
+            for other in &occupied {
+                *budget = budget.checked_sub(1)?;
+                if !shapes_clear(&shape, other, gap, budget)? {
+                    continue 'positions;
+                }
+            }
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn compact_sheets(sheets: &mut Vec<PackSheet>, width: f64, height: f64, margin: f64, gap: f64) {
+    // Limit geometric work independently of the host-call budget. Keep the
+    // last fully packed layout if a trailing sheet cannot be emptied.
+    let mut budget = 300_000usize;
+    while let Some((last, earlier)) = sheets
+        .split_last()
+        .filter(|(_, earlier)| !earlier.is_empty())
+    {
+        let mut trial = earlier.to_vec();
+        for placement in &last.placements {
+            let found = trial.iter_mut().any(|sheet| {
+                let Some(candidate) = contour_placement(
+                    &placement.part,
+                    sheet,
+                    width,
+                    height,
+                    margin,
+                    gap,
+                    &mut budget,
+                ) else {
+                    return false;
+                };
+                sheet.placements.push(candidate);
+                true
+            });
+            if !found {
+                return;
+            }
+        }
+        *sheets = trial;
+    }
+}
+
 fn parts_count(sheets: &[PackSheet]) -> usize {
     sheets.iter().map(|s| s.placements.len()).sum()
 }
@@ -2857,14 +3462,9 @@ fn transformed_pairs(entity: &DxfEntity, p: &Placement) -> Vec<(i32, String)> {
         let code = pairs[i].0;
         if matches!(code, 10 | 11) && pairs[i + 1].0 == code + 10 {
             if let (Ok(x), Ok(y)) = (pairs[i].1.parse::<f64>(), pairs[i + 1].1.parse::<f64>()) {
-                let (rx, ry) = if p.rotate { (-y, x) } else { (x, y) };
-                let (base_x, base_y) = if p.rotate {
-                    (p.x + p.part.max_y, p.y - p.part.min_x)
-                } else {
-                    (p.x - p.part.min_x, p.y - p.part.min_y)
-                };
-                pairs[i].1 = (rx + base_x).to_string();
-                pairs[i + 1].1 = (ry + base_y).to_string();
+                let [x, y] = placement_point(p, [x, y]);
+                pairs[i].1 = x.to_string();
+                pairs[i + 1].1 = y.to_string();
             }
             i += 2;
             continue;
@@ -2875,6 +3475,9 @@ fn transformed_pairs(entity: &DxfEntity, p: &Placement) -> Vec<(i32, String)> {
             }
         }
         i += 1;
+    }
+    if p.rotate && entity.kind == "TEXT" {
+        pairs.push((50, "90".into()));
     }
     pairs
 }
@@ -2921,12 +3524,73 @@ fn append_entity(
     }
 }
 
-fn single_sheet_dxf(sheet: &PackSheet, sheet_number: usize, sheet_count: usize) -> Vec<u8> {
+fn part_material_area(part: &DxfPart) -> Option<f64> {
+    let area = |layer| -> Option<f64> {
+        let entities = || part.entities.iter().filter(|entity| entity.layer == layer);
+        let mut area = 0.0;
+        for circle in entities().filter(|entity| entity.kind == "CIRCLE") {
+            let radius = circle
+                .pairs
+                .iter()
+                .find(|pair| pair.0 == 40)?
+                .1
+                .parse::<f64>()
+                .ok()?;
+            area += std::f64::consts::PI * radius * radius;
+        }
+        let mut edges =
+            boundary_segments(entities().filter(|entity| entity.kind != "CIRCLE")).ok()?;
+        let same_point =
+            |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
+        while let Some(edge) = edges.pop() {
+            let origin = edge.a;
+            let mut end = edge.b;
+            let mut twice_area = 0.0;
+            while !same_point(end, origin) {
+                let index = edges
+                    .iter()
+                    .position(|next| same_point(next.a, end) || same_point(next.b, end))?;
+                let next = edges.swap_remove(index);
+                let next_end = if same_point(next.a, end) {
+                    next.b
+                } else {
+                    next.a
+                };
+                twice_area += (end[0] - origin[0]) * (next_end[1] - origin[1])
+                    - (end[1] - origin[1]) * (next_end[0] - origin[0]);
+                end = next_end;
+            }
+            area += twice_area.abs() / 2.0;
+        }
+        area.is_finite().then_some(area)
+    };
+    let material = area("OUTLINE")? - area("HOLES")?;
+    (material > 0.0).then_some(material)
+}
+
+fn utilization_percent(part_area: Option<f64>, stock_area: f64) -> Option<f64> {
+    part_area.map(|area| 100.0 * (area / stock_area))
+}
+
+fn utilization_label(percent: Option<f64>) -> String {
+    percent.map_or_else(
+        || "UTILIZATION UNAVAILABLE".into(),
+        |value| format!("{value:.1}% MATERIAL UTILIZATION"),
+    )
+}
+
+fn single_sheet_dxf(
+    sheet: &PackSheet,
+    sheet_number: usize,
+    sheet_count: usize,
+    percent: Option<f64>,
+) -> Vec<u8> {
     let mut out = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nLAYER\n2\nHOLES\n70\n0\n62\n5\n6\nCONTINUOUS\n0\nLAYER\n2\nGUIDE\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
     );
     out.push_str(&format!(
-        "0\nTEXT\n8\nGUIDE\n10\n5\n20\n5\n40\n4\n1\nSHEET {sheet_number} OF {sheet_count}\n"
+        "0\nTEXT\n8\nGUIDE\n10\n5\n20\n5\n40\n4\n1\nSHEET {sheet_number} OF {sheet_count} - {}\n",
+        utilization_label(percent)
     ));
     let mut handle = 0x100u32;
     for placement in &sheet.placements {
@@ -2945,6 +3609,7 @@ fn multi_layout_dxf(
     direction1: [f64; 3],
     direction2: Option<[f64; 3]>,
     second_enabled: bool,
+    sheet_usage: &[Option<f64>],
 ) -> Vec<u8> {
     let mut out = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n9\n$TILEMODE\n70\n1\n0\nENDSEC\n",
@@ -2983,9 +3648,10 @@ fn multi_layout_dxf(
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!(
-            "0\nTEXT\n8\nGUIDE\n10\n{guide_x}\n20\n{}\n40\n3\n1\nSHEET {}: {}\n",
+            "0\nTEXT\n8\nGUIDE\n10\n{guide_x}\n20\n{}\n40\n3\n1\nSHEET {} ({}): {}\n",
             paper_h - 24.0 - 6.0 * i as f64,
             i + 1,
+            utilization_label(utilization_percent(sheet_usage[i], paper_w * paper_h)),
             labels
         ));
     }
@@ -3290,3 +3956,106 @@ fn invalid(field: &str, reason: impl ToString) -> PluginError {
 }
 
 export!(Plugin);
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::*;
+
+    fn triangle(slice: usize, points: [[f64; 2]; 3]) -> DxfPart {
+        let mut pairs = vec![(70, "1".into())];
+        for [x, y] in points {
+            pairs.extend([(10, x.to_string()), (20, y.to_string())]);
+        }
+        DxfPart {
+            slice,
+            label: format!("A-{slice}"),
+            entities: vec![DxfEntity {
+                kind: "LWPOLYLINE".into(),
+                layer: "OUTLINE".into(),
+                pairs,
+            }],
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 100.0,
+            max_y: 100.0,
+        }
+    }
+
+    #[test]
+    fn complementary_contours_share_a_sheet_only_with_clearance() {
+        let parts = vec![
+            triangle(1, [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]),
+            triangle(2, [[100.0, 100.0], [100.0, 0.0], [0.0, 100.0]]),
+        ];
+        for (size, expected_sheets) in [(110.0, 1), (100.0, 2)] {
+            let mut sheets = pack_parts(parts.clone(), size, size, 5.0, 1.0).unwrap();
+            assert_eq!(sheets.len(), 2);
+            compact_sheets(&mut sheets, size, size, 5.0, 1.0);
+            assert_eq!(sheets.len(), expected_sheets);
+            assert_eq!(parts_count(&sheets), 2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn interior_search_finds_space_off_center_in_a_concave_part() {
+        let vertices = [
+            [0.0, 0.0],
+            [30.0, 0.0],
+            [30.0, 40.0],
+            [70.0, 40.0],
+            [70.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 60.0],
+            [0.0, 60.0],
+        ];
+        let profile = SliceProfile {
+            segments: (0..vertices.len())
+                .map(|i| BoundarySegment {
+                    a: vertices[i],
+                    b: vertices[(i + 1) % vertices.len()],
+                })
+                .collect(),
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 100.0,
+            max_y: 60.0,
+        };
+        assert!(!label_fits(
+            "A-1.1",
+            [50.0, 30.0],
+            MIN_LABEL_HEIGHT,
+            &profile
+        ));
+        let (center, height) = interior_label("A-1.1", &profile).unwrap();
+        assert!(label_fits("A-1.1", center, height, &profile));
+    }
+
+    #[test]
+    fn label_search_avoids_circular_holes() {
+        let mut outline = circle_entity([0.0, 0.0], 80.0);
+        outline.layer = "OUTLINE".into();
+        let part = DxfPart {
+            slice: 1,
+            label: "A-12".into(),
+            entities: vec![outline, circle_entity([0.0, 0.0], 10.0)],
+            min_x: -40.0,
+            min_y: -40.0,
+            max_x: 40.0,
+            max_y: 40.0,
+        };
+        let profile = profile_segments(&part).unwrap();
+        assert!(!label_fits(
+            &part.label,
+            [0.0, 0.0],
+            MIN_LABEL_HEIGHT,
+            &profile
+        ));
+        let (center, height) = interior_label(&part.label, &profile).unwrap();
+        assert!(label_fits(&part.label, center, height, &profile));
+    }
+}

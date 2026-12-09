@@ -1,0 +1,1 @@
+{"entry":"stack","design":"cat_scaled_solid.sc","params":{"distribution":"spacing","material_profile":"6 mm","spacing_mm":6,"slice_count":20,"rotation_x_deg":0,"rotation_y_deg":0,"rotation_z_deg":90,"export_individual":false,"export_combined":true,"export_zip":false},"expect":{"reply":{"result":{"planned_slices":[30,0],"slice_sets":[30,0],"empty_sections_skipped":0}}}}

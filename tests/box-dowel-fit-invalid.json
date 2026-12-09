@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"connect_slices":true,"fit_tolerance_mm":-3},"expect":{"error":"invalid_input","message":"dowel diameter plus fit tolerance minus kerf"}}
