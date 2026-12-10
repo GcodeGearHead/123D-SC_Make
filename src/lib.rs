@@ -801,15 +801,19 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             None
         } else {
             let step = integer(params, "assembly_step", 0)?;
-            let parts: Vec<_> = set1
-                .iter()
-                .flat_map(|slice| {
-                    slice.islands.iter().enumerate().map(|(index, island)| {
-                        (slice_part_label('A', slice, index), &island.names)
+            let parts: Vec<_> =
+                set1.iter()
+                    .flat_map(|slice| {
+                        slice.islands.iter().enumerate().map(|(index, island)| {
+                            (slice_part_label('A', slice, index), &island.names)
+                        })
                     })
-                })
-                .collect();
-            let visible = if step == 0 { parts.len() } else { step.min(parts.len()) };
+                    .collect();
+            let visible = if step == 0 {
+                parts.len()
+            } else {
+                step.min(parts.len())
+            };
             let visible_bodies: std::collections::HashSet<_> = parts[..visible]
                 .iter()
                 .flat_map(|(_, names)| names.iter())
@@ -1603,7 +1607,10 @@ fn combined_warning(
         if unsupported.is_empty() {
             String::new()
         } else {
-            format!("No material overlap with the preceding assembly layer: {}.", unsupported.join(", "))
+            format!(
+                "No material overlap with the preceding assembly layer: {}.",
+                unsupported.join(", ")
+            )
         },
     ]
     .into_iter()
@@ -1633,7 +1640,11 @@ fn unsupported_assembly_islands(slices: &[SliceBody]) -> Vec<String> {
         if !preceding.is_empty() && preceding.iter().all(Option::is_some) {
             for (index, profile) in profiles.iter().enumerate() {
                 if let Some(profile) = profile {
-                    if !preceding.iter().flatten().any(|other| profiles_overlap(profile, other)) {
+                    if !preceding
+                        .iter()
+                        .flatten()
+                        .any(|other| profiles_overlap(profile, other))
+                    {
                         unsupported.push(slice_part_label('A', slice, index));
                     }
                 }
@@ -1683,13 +1694,18 @@ fn profiles_overlap(a: &SliceProfile, b: &SliceProfile) -> bool {
 
     let mut levels = vec![low, high];
     levels.extend(
-        a.segments.iter().chain(&b.segments)
+        a.segments
+            .iter()
+            .chain(&b.segments)
             .flat_map(|edge| [edge.a[1], edge.b[1]])
             .filter(|y| low < *y && *y < high),
     );
     levels.sort_unstable_by(f64::total_cmp);
     levels.dedup();
-    if levels.windows(2).any(|ys| overlap_at((ys[0] + ys[1]) / 2.0)) {
+    if levels
+        .windows(2)
+        .any(|ys| overlap_at((ys[0] + ys[1]) / 2.0))
+    {
         return true;
     }
 
@@ -4189,16 +4205,22 @@ mod nesting_tests {
         let edge_contact = triangle(3, [[100.0, 100.0], [100.0, 0.0], [0.0, 100.0]]);
         let outline = profile_segments(&outer).unwrap();
         assert!(profiles_overlap(&outline, &outline));
-        assert!(!profiles_overlap(&outline, &profile_segments(&edge_contact).unwrap()));
+        assert!(!profiles_overlap(
+            &outline,
+            &profile_segments(&edge_contact).unwrap()
+        ));
 
         let layer = |slice_number, parts: Vec<DxfPart>| SliceBody {
             slice_number,
             offset_mm: 0.0,
             profile: None,
-            islands: parts.into_iter().map(|profile| SliceIsland {
-                names: Vec::new(),
-                profile,
-            }).collect(),
+            islands: parts
+                .into_iter()
+                .map(|profile| SliceIsland {
+                    names: Vec::new(),
+                    profile,
+                })
+                .collect(),
             body_names: Vec::new(),
         };
         let slices = [layer(1, vec![hollow]), layer(3, vec![outer, inside_hole])];
