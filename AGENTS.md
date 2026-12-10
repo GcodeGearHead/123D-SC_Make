@@ -23,7 +23,7 @@ Use the installed target release's documentation and schemas when they differ fr
 
 ## Current product state
 
-The checked-in 0.6.22 package provides independent stacked slicing, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, and three DXF output modes. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
+The checked-in 0.6.25 package provides independent stacked slicing, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, single-direction assembly stepping, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
 
 Preserve this stable workflow while adding features. Keep experimental algorithms opt-in until their geometry, preview, assembly behavior, and exports have been validated. Do not describe a planned or partially implemented feature as available.
 
@@ -64,11 +64,12 @@ Do not skip a prerequisite just to reach a later feature. If an item depends on 
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-   solidcraft-cli plugin check dist\stacked-slice.zip
+   '{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
+   solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
    ```
 
    On other platforms, use `scripts/build.sh`. The build requires the Rust `wasm32-unknown-unknown` target and `wasm-tools`.
-6. When supported by the target CLI, run `solidcraft-cli plugin test dist\stacked-slice --json --require-cases` and review each result. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it.
+6. When supported by the target CLI, run `solidcraft-cli plugin test dist\stacked-slice --json --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"` and review each result. For geometry or preview changes, also verify the result in SolidCraft using a suitable reference design when the app is available and the owner has authorized running it.
 7. Report exactly what was built and checked, including any unavailable CLI command or unverified SolidCraft preview. Do not claim validation that did not happen.
 
 The build script creates the installable `dist/stacked-slice.zip` and updates the **Available in** heading in `ROADMAP.md` from the packaged manifest version. Keep packaging rules in the build scripts; the archive should contain the manifest, component, and referenced runtime assets, not Rust source or test cases.

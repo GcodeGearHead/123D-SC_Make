@@ -12,7 +12,7 @@
 
 ## Project status
 
-The 0.6.24 package requests up to 5,000 host calls per invocation. Before installing, set **Max plugin host calls** to at least 5,000 in Preferences → Plugins. For CLI checks and tests, pass a `--plugin-limits` JSON file containing `{"max_host_calls":5000}`. The package also adds stock and material presets, final sizing for solid bodies, dowel fit tolerance, optional contour nesting, and material-utilization reporting. It also recovers failed fitted sections from closed tessellated contours and finds off-center label positions around edges and holes. The core workflow supports two independent slice directions, face-selected hollowing, live slice preview, three DXF output modes, an SVG layout preview, and PDF and EPS vector exports.
+Version 0.6.25 adds a single-direction assembly preview, bright red overlap warnings, and reorganized dialog sections. The package requests up to 5,000 host calls per invocation.
 
 See the [roadmap](ROADMAP.md) for completed and planned work, and the [regression cases](tests/README.md) for validation details.
 
@@ -20,16 +20,17 @@ See the [roadmap](ROADMAP.md) for completed and planned work, and the [regressio
 
 SolidCraft 0.55.0 or later is required.
 
-1. Download the [Stacked Slice DXF 0.6.24 package](dist/stacked-slice.zip).
+1. Download the [Stacked Slice DXF 0.6.25 package](dist/stacked-slice.zip).
 2. In SolidCraft, open **Preferences → Plugins → Install plugin**, select the ZIP, and approve the requested `exports` folder write permission.
-3. Keep the standard **Max plugin host calls** setting at 256 or higher; the package stays within the default limit.
+3. Set **Max plugin host calls** to at least 5,000 in **Preferences → Plugins**.
 
 ## What it does
 
 - Slices a selected solid or mesh into material-thickness slabs. The optional second direction has independent count/spacing and Euler rotation settings; the first set defaults to 90° about world Z and the second to 90° about world X.
 - Optionally removes one or more picked faces and hollows the selected body inward at a user-set wall thickness before slicing. This is the first section in the plugin dialog.
 - Calculates automatic spacing from the body's projected extent and shows the maximum possible slice count. Spacing cannot be less than the material thickness.
-- Previews disconnected cross-section islands as separate bodies.
+- Previews disconnected cross-section islands as separate bodies. For a single slice direction, use **Assembly preview step** to reveal one more labeled part at each step. Use 0 for the complete model. Run always exports every included part.
+- In a single-direction stack, preview and Run warn when a part has no projected material overlap with any part in the preceding generated layer. The first generated layer is the base. Omitted and empty layers are skipped. Affected bodies are bright red in the output component after Run. SolidCraft’s preview tint can cover the warning color. CLI results list the DXF part IDs. The check uses the section profiles, including openings.
 - Transforms mesh vertices from component-local into world coordinates before checking intersections; skips layers that miss the model and nudges planes slightly when they coincide with mesh vertices or edges.
 - If a fitted section fails, retries from the intersecting triangles at the same slice plane when they form closed loops.
 - Reports empty and invalid sections and flags slices whose projected profile span is thinner than the material thickness. Thinness uses a conservative estimate from each generated slab's bounding box and is a warning, not a full structural or manufacturability check. Enter 1-based slice numbers or ranges to omit independently in each active direction, for example `2,5-7`.
@@ -46,17 +47,18 @@ SolidCraft 0.55.0 or later is required.
 
 ## Current limits
 
-Rectangular nesting is the default. Contour nesting uses a bounded search and may miss layouts that would use fewer sheets. The 2D preview opens as an SVG in a browser. Animated assembly, sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices remain planned.
+Rectangular nesting is the default. Contour nesting uses a bounded search and may miss layouts that would use fewer sheets. The 2D preview opens as an SVG in a browser. Sliced STL/OBJ export, radial/curved slicing, folded panels, and angled 3D slices remain planned.
 
 ![SolidCraft plugin preview](assets/images/App_Preview.png)
 
 ## Use the plugin
 
-1. Open a design containing one solid or mesh. If it contains more than one body, enter the body name in the plugin dialog.
-2. To hollow the model first, enable **Hollow model before slicing**, pick the face(s) to remove, and set the inward wall thickness. Set **Final model size** to **Uniform** to specify the solid’s longest dimension or **Per axis** to specify its X, Y, and Z dimensions. Scaling is about the original bounding-box center. Running the command adds a Scale feature to the source solid after hollowing, so it also scales the wall thickness. Then choose a material-thickness profile or enter a custom thickness, and set the first slice direction. Choose either a requested count or a slice spacing.
-3. Optionally enable the second slice direction and set its distribution and Euler rotation independently. In **Omit slices (A)** or **Omit slices (B)**, enter optional 1-based slice numbers/ranges such as `2,5-7` to skip.
-4. Preview the slices. Review the returned diagnostics for empty/invalid sections and thin-profile warnings. The preview creates temporary slabs in the design; closing the preview discards them.
-5. To export, choose a stock sheet preset or enter custom dimensions, enable the output formats you want, and run the plugin.
+1. In **Setup**, select a solid or mesh by name if the design contains multiple bodies. For a solid, optionally enable **Hollow model before slicing**, pick the faces to remove, and set the wall thickness. For a single slice direction, you can also enable dowel holes and set the dowel diameter here.
+2. In **Scaling**, choose **Uniform** to set the solid’s longest dimension or **Per axis** to set X, Y, and Z separately. Scaling uses the original bounding-box center and applies after hollowing, so it also scales the wall thickness.
+3. In **Slice Direction 1**, choose count or spacing and set the Euler rotations. Enable **Slice Direction 2** for a second independently configured set. Enter optional 1-based omissions such as `2,5-7` in the relevant direction.
+4. In **Manufacturing**, choose the material thickness, stock and nesting settings, and kerf and fit for dowel holes.
+5. In **Assembly**, turn on live **Preview** and increase **Assembly preview step** one at a time for a single direction. Use `0` to show the full stack. To see the overlap warning on a reference design, follow the [cat assembly check](tests/README.md#desktop-assembly-check).
+6. In **Export**, select the formats you want and click **Run**. Unsupported islands are bright red under **Stacked Slice Output**.
 
 Enable **2D layout preview (SVG)** and open `<prefix>-layout.svg` from the exports folder to review the sheets, margins, part labels, and utilization. To write only the preview file, clear the DXF, PDF, and EPS options. Run still performs the normal slice operation in SolidCraft.
 
@@ -82,7 +84,8 @@ From the repository root, build and check the package:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-solidcraft-cli plugin check dist\stacked-slice.zip
+'{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
 The installable archive is written to `dist/stacked-slice.zip`. The manifest and WIT component format are checked by `solidcraft-cli plugin check` before installation. After a successful build, the build script updates the `Available in` heading in `ROADMAP.md` from the version in the packaged `plugin.json`.
@@ -90,10 +93,10 @@ The installable archive is written to `dist/stacked-slice.zip`. The manifest and
 Run the plugin regressions against the package folder after building:
 
 ```powershell
-solidcraft-cli plugin test dist\stacked-slice --require-cases
+solidcraft-cli plugin test dist\stacked-slice --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
-The cases cover the reported cat angles, both slice sets, the curved concave reference, and coincident-plane reuse. The package requests the CLI's standard 256 host calls.
+The [regression cases](tests/README.md) include both slice directions, coincident-plane reuse, and the overlap warning. The same 5,000-call ceiling applies to both CLI commands.
 
 ## License
 

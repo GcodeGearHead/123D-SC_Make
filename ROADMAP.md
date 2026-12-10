@@ -1,9 +1,11 @@
 # Roadmap
 
-## Available in 0.6.24
+## Available in 0.6.25
 
-The [0.6.24 package](dist/stacked-slice.zip) is built locally. The archive passed inspection and all 31 [regression cases](tests/README.md) passed on SolidCraft CLI 0.59.0 with a 5,000-call ceiling. The plugin now requests 5,000 host calls per invocation for larger slice previews. The maintainer verified the 0.6.18 desktop dialog and DXF scale and units in LightBurn. The maintainer also verified closed outlines, DXF layers, and all DXF output modes in representative CAD and laser/CAM software, plus PDF and EPS import in CAM software.
+The [0.6.25 package](dist/stacked-slice.zip) passed package inspection and all 32 [regression cases](tests/README.md) on SolidCraft CLI 0.59.0 with a 5,000-call ceiling. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
+- Step through a single-direction stack in DXF part order. Parts with no projected material overlap in the preceding generated layer are bright red after Run.
+- Organize the dialog into Setup, Scaling, two slice directions, Manufacturing, Assembly, and Export.
 - Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
 - Optionally remove user-picked face(s) and hollow the selected solid inward at a chosen wall thickness before slicing; section profiles preserve the cavity under all slice rotations. Mesh bodies show a prompt to convert to solid first.
 - Use the supplied cat-and-slices SVG as the plugin icon (optimized to meet host icon limits).
@@ -29,7 +31,7 @@ The [0.6.24 package](dist/stacked-slice.zip) is built locally. The archive passe
 |---|---|
 | Interlocking | Half-lap slots between slice directions are not implemented. Dowel holes are a separate option and only work with the second direction disabled. |
 | Nesting | Contour nesting uses a bounded search and treats internal holes as occupied. The 2D sheet preview opens in a browser. |
-| Assembly | DXF labels and mapping are available, but there is no animated, step-by-step 3D assembly guide. |
+| Assembly | Manual stepping is available in one direction. Two-direction assembly, animation, and broader structural checks remain planned. |
 | Construction modes | Radial slicing, curved slicing, folded panels, and angled 3D slices are not implemented. |
 | Export | PDF and EPS contain cut paths and part labels. Sliced STL/OBJ export remains planned. |
 
@@ -92,8 +94,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Generate stable identifiers such as `A-1`, `B-1`, and island suffixes such as `A-1.1`.
 - [x] Include sheet-to-model mapping and slice-axis direction in the combined DXF.
 - [x] Keep islands with unsafe/incomplete dowel layouts and name/highlight them in preview warnings.
-- [ ] Add an ordered 3D assembly guide or step preview that builds the model one part at a time.
-- [ ] Add general structural diagnostics for unsupported stacked pieces and ambiguous assembly beyond dowel checks.
+- [ ] Add an ordered 3D assembly guide or step preview that builds the model one part at a time. Single-direction stepping shipped in 0.6.25 and was verified on the headless host. Live dialog validation remains pending.
+- [ ] Add general structural diagnostics for unsupported stacked pieces and ambiguous assembly beyond dowel checks. The 0.6.25 single-direction check reports parts whose profiles have no material overlap with the preceding generated layer. Wider structural and ambiguous-assembly checks remain open.
 
 #### Phase 6 — Interlocked slices
 
@@ -119,6 +121,8 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
 ## Completed
+
+- [x] Package single-direction assembly stepping, bright red overlap warnings after Run, and the regrouped dialog in 0.6.25. Verify the warning fixture and headless preview.
 
 - [x] Add an SVG sheet layout preview and full-scale PDF/EPS cut paths (implemented in 0.6.23).
 
@@ -148,11 +152,11 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 
 1. **Model import and mesh preparation**
    - **Host-provided:** Import STL/OBJ using SolidCraft, then select the body in the plugin.
-   - **Planned:** Scale the final model uniformly or per axis.
+   - **Available:** Scale a solid uniformly or per axis.
    - **Partial:** Face-selected inward hollowing is available before slicing. Mesh simplification, thickening, and shrinkwrapping remain planned, where SolidCraft supports them.
 
 2. **Manufacturing and material settings**
-   - **Partial:** Custom stock dimensions, margins, spacing, and automatic minimum fit are available; reusable stock presets are not.
+   - **Available:** Stock presets, custom dimensions, margins, part spacing, and automatic minimum fit.
    - **Partial:** Kerf compensation is available for dowel-hole diameter. General joint/slot tolerance compensation is not implemented.
 
 3. **Slicing and construction algorithms**
@@ -162,13 +166,13 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 4. **Slice manipulation and structural analysis**
    - **Partial:** Numeric Euler controls, count/spacing settings, preview, and omission by 1-based slice number/range are available. A draggable viewport gizmo, reordering, and arbitrary individual slice editing are not.
    - **Partial:** Round dowel holes are planned per disconnected island for the first slice set only. Safe placement and neighboring-slice indexing are checked; alternate pin shapes and support while the second direction is enabled are not implemented.
-   - **Partial:** Dowel placement failures name and highlight affected islands; empty/invalid sections are reported and potentially thin profiles are flagged by a bounding-box estimate. General structural support/assembly diagnostics are not implemented.
+   - **Partial:** Dowel placement failures name and highlight affected islands; empty/invalid sections are reported and potentially thin profiles are flagged by a bounding-box estimate. Single-direction stacks also flag parts with no projected material overlap in the preceding generated layer.
    - **Planned:** Folded-panel seam editing and additional joint types.
 
 5. **2D nesting and assembly visualization**
    - **Partial:** Bounding-rectangle nesting with 90-degree rotation is available. Material-utilization reporting is available. Optional contour-aware packing can reduce sheet count. The SVG preview shows all packed sheets.
    - **Complete:** DXF part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
-   - **Planned:** Animated, ordered 3D assembly steps.
+   - **Partial:** Manual single-direction assembly steps are available. Animation and two-direction assembly remain planned.
 
 6. **Vector and 3D export**
    - **Complete:** DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. Full-scale vector PDF and EPS exports contain closed cut paths.

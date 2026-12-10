@@ -74,21 +74,23 @@ On Windows, from the repository root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-solidcraft-cli plugin check dist\stacked-slice.zip
-solidcraft-cli plugin test dist\stacked-slice --require-cases
+'{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist\stacked-slice.zip --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist\stacked-slice --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
 On Linux or macOS, use the provided shell build script:
 
 ```sh
 ./scripts/build.sh
-solidcraft-cli plugin check dist/stacked-slice.zip
-solidcraft-cli plugin test dist/stacked-slice --require-cases
+printf '%s\n' '{"max_host_calls":5000}' > "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
+solidcraft-cli plugin check dist/stacked-slice.zip --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist/stacked-slice --require-cases --plugin-limits "${TMPDIR:-/tmp}/solidcraft-plugin-limits.json"
 ```
 
 The SolidCraft-specific CLI checks require the relevant CLI version and runtime. If you cannot run them, say so in your pull request; do not claim checks passed when they were not run.
 
-See [tests/README.md](tests/README.md) for details about the regression cases.
+See the [regression cases](tests/README.md) and [desktop assembly check](tests/README.md#desktop-assembly-check).
 
 ## Pull request expectations
 

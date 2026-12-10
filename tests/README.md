@@ -13,9 +13,18 @@ The regression cases also cover stock presets, uniform and per-axis sizing, fit 
 Run from the repository root after building:
 
 ```powershell
-solidcraft-cli plugin test dist\stacked-slice --require-cases
+'{"max_host_calls":5000}' | Set-Content -Encoding ascii "$env:TEMP/solidcraft-plugin-limits.json"
+solidcraft-cli plugin test dist\stacked-slice --require-cases --plugin-limits "$env:TEMP/solidcraft-plugin-limits.json"
 ```
 
 `cat_model_moved.sc` shifts the imported cat occurrence to exercise the component-local to world transform used by section prechecks.
 
 The maintainer manually verified closed outlines, DXF layers, and every DXF output mode in representative CAD and laser/CAM software, and verified PDF and EPS import in CAM software.
+
+## Desktop assembly check
+
+1. Open [cat_model.sc](cat_model.sc) in SolidCraft. Use one slice direction with **Slice distribution** set to **count**, **Requested slice count** set to **3**, 3 mm material, and the default rotation (X 0°, Y 0°, Z 90°).
+2. With live **Preview** on, set **Assembly preview step** to **1** to show the first part. Increase the step to add one part at a time. Set it to **0** for the full stack.
+3. Click **Run**. The final two islands, `A-3.1` and `A-3.2`, should be bright red under **Stacked Slice Output**. The preview tint may mask the body colors.
+
+The [host fixture](cat-assembly-warning.json) checks both warning IDs and verifies that a nonzero preview step still exports all six parts. A focused Rust test checks that edge contact and overlap through an opening do not count as material overlap.

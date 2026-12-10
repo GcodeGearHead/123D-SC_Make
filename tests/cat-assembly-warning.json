@@ -1,0 +1,26 @@
+{
+  "entry": "stack",
+  "design": "cat_model.sc",
+  "params": {
+    "distribution": "count",
+    "slice_count": 3,
+    "assembly_step": 1,
+    "export_individual": false,
+    "export_combined": true,
+    "export_zip": false
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "unsupported_assembly_islands": [
+          "A-3.1",
+          "A-3.2"
+        ],
+        "sections_written": 6
+      }
+    },
+    "files": [
+      "exports/slice-all-sheets.dxf"
+    ]
+  }
+}

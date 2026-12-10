@@ -135,6 +135,7 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 .get("connect_slices")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+        patches.insert("assembly_step".into(), json!({"visible": !second_enabled}));
         patches.insert("connect_slices".into(), json!({"visible": !second_enabled}));
         patches.insert("rod_diameter_mm".into(), json!({"visible": dowels_enabled, "hint": if dowels_enabled { "Preview keeps every slice; unreachable slices are red and their numbers appear in the warning." } else { "" }}));
         let custom_material = preset(&values, "material_profile") == "Custom";
@@ -651,7 +652,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let mut sketches = Vec::new();
     let mut generated_features = Vec::new();
     let mut slice_diagnostics = Vec::new();
-    let capture_profiles = !preview || connect_slices;
+    let capture_profiles = !preview || !second_enabled;
     let set1 = create_slice_set(
         &body_name,
         &mesh,
@@ -715,6 +716,11 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             format!("No slices were generated. {warning}")
         }));
     }
+    let unsupported_islands = if second_enabled {
+        Vec::new()
+    } else {
+        unsupported_assembly_islands(&set1)
+    };
     let dowel_center = [dot(slice_center, axes1.0), dot(slice_center, axes1.1)];
     let dowel_islands = if connect_slices {
         flatten_dowel_islands(&set1)?
@@ -769,10 +775,62 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         )?;
     }
 
+    if !unsupported_islands.is_empty() {
+        let labels: std::collections::HashSet<_> = unsupported_islands.iter().collect();
+        let mut bodies = Vec::new();
+        for slice in &set1 {
+            for (index, island) in slice.islands.iter().enumerate() {
+                if labels.contains(&slice_part_label('A', slice, index)) {
+                    bodies.extend(island.names.iter().cloned());
+                }
+            }
+        }
+        bodies.sort();
+        bodies.dedup();
+        if !bodies.is_empty() {
+            run_json(
+                "appearance.assign",
+                json!({"bodies":bodies,"color":"#ff0000","name":"Assembly warning: no overlap with preceding layer"}),
+            )?;
+        }
+    }
+
     if preview {
+        let mut hidden_bodies = vec![body_name.clone()];
+        let assembly = if second_enabled {
+            None
+        } else {
+            let step = integer(params, "assembly_step", 0)?;
+            let parts: Vec<_> = set1
+                .iter()
+                .flat_map(|slice| {
+                    slice.islands.iter().enumerate().map(|(index, island)| {
+                        (slice_part_label('A', slice, index), &island.names)
+                    })
+                })
+                .collect();
+            let visible = if step == 0 { parts.len() } else { step.min(parts.len()) };
+            let visible_bodies: std::collections::HashSet<_> = parts[..visible]
+                .iter()
+                .flat_map(|(_, names)| names.iter())
+                .collect();
+            hidden_bodies.extend(
+                parts[visible..]
+                    .iter()
+                    .flat_map(|(_, names)| names.iter())
+                    .filter(|name| !visible_bodies.contains(*name))
+                    .cloned(),
+            );
+            hidden_bodies.sort();
+            hidden_bodies.dedup();
+            Some(json!({
+                "visible_parts": parts[..visible].iter().map(|(label, _)| label).collect::<Vec<_>>(),
+                "total_parts": parts.len(),
+            }))
+        };
         run_json(
             "browser.visibility",
-            json!({"visible": false, "items": [body_name]}),
+            json!({"visible": false, "items": hidden_bodies}),
         )?;
         if !sketches.is_empty() {
             run_json(
@@ -781,7 +839,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             )?;
         }
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands)}).to_string());
+        return Ok(json!({"preview": true, "assembly": assembly, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands)}).to_string());
     }
 
     let (requested_sheet_width, requested_sheet_height) = stock_sheet_size(params)?;
@@ -850,15 +908,10 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                 skipped += 1;
                 continue;
             }
-            let multiple = slice.islands.len() > 1;
             for (island_index, island) in slice.islands.iter().enumerate() {
                 let mut part = island.profile.clone();
                 part.slice = slice.slice_number;
-                part.label = if multiple {
-                    format!("{}-{}.{}", set_index, slice.slice_number, island_index + 1)
-                } else {
-                    format!("{}-{}", set_index, slice.slice_number)
-                };
+                part.label = slice_part_label(set_index, slice, island_index);
                 if part.entities.is_empty() {
                     skipped += 1;
                     continue;
@@ -1016,7 +1069,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         "model_size_mm": model_size,
         "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
         "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
-        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands),
+        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands),
         "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_formats": {"individual": export_individual, "combined": export_combined, "zip": export_zip, "preview_svg": export_preview_svg, "pdf": export_pdf, "eps": export_eps},
         "nesting_method": nesting_method,
         "nesting_sheets_saved": rectangle_sheet_count - sheets.len(),
@@ -1542,15 +1595,114 @@ fn combined_warning(
     diagnostics: &[SliceDiagnostic],
     dowels: &DowelPlacement,
     islands: &[DowelIsland],
+    unsupported: &[String],
 ) -> String {
     [
         slice_diagnostic_summary(diagnostics),
         dowel_warning(dowels, islands),
+        if unsupported.is_empty() {
+            String::new()
+        } else {
+            format!("No material overlap with the preceding assembly layer: {}.", unsupported.join(", "))
+        },
     ]
     .into_iter()
     .filter(|s| !s.is_empty())
     .collect::<Vec<_>>()
     .join(" ")
+}
+
+fn slice_part_label(set: char, slice: &SliceBody, island_index: usize) -> String {
+    let number = slice.slice_number;
+    if slice.islands.len() > 1 {
+        format!("{set}-{number}.{}", island_index + 1)
+    } else {
+        format!("{set}-{number}")
+    }
+}
+
+fn unsupported_assembly_islands(slices: &[SliceBody]) -> Vec<String> {
+    let mut unsupported = Vec::new();
+    let mut preceding: Vec<Option<SliceProfile>> = Vec::new();
+    for slice in slices {
+        let profiles: Vec<_> = slice
+            .islands
+            .iter()
+            .map(|island| profile_segments(&island.profile).ok())
+            .collect();
+        if !preceding.is_empty() && preceding.iter().all(Option::is_some) {
+            for (index, profile) in profiles.iter().enumerate() {
+                if let Some(profile) = profile {
+                    if !preceding.iter().flatten().any(|other| profiles_overlap(profile, other)) {
+                        unsupported.push(slice_part_label('A', slice, index));
+                    }
+                }
+            }
+        }
+        preceding = profiles;
+    }
+    unsupported
+}
+
+fn profiles_overlap(a: &SliceProfile, b: &SliceProfile) -> bool {
+    let low = a.min_y.max(b.min_y);
+    let high = a.max_y.min(b.max_y);
+    if low >= high || a.min_x.max(b.min_x) >= a.max_x.min(b.max_x) {
+        return false;
+    }
+
+    fn crossings(profile: &SliceProfile, y: f64) -> Vec<f64> {
+        let mut xs = Vec::new();
+        for edge in &profile.segments {
+            if (edge.a[1] > y) != (edge.b[1] > y) {
+                let t = (y - edge.a[1]) / (edge.b[1] - edge.a[1]);
+                xs.push(edge.a[0] + t * (edge.b[0] - edge.a[0]));
+            }
+        }
+        xs.sort_unstable_by(f64::total_cmp);
+        xs
+    }
+
+    let overlap_at = |y| {
+        let a = crossings(a, y);
+        let b = crossings(b, y);
+        let mut a = a.chunks_exact(2).peekable();
+        let mut b = b.chunks_exact(2).peekable();
+        while let (Some(left), Some(right)) = (a.peek(), b.peek()) {
+            if left[0].max(right[0]) < left[1].min(right[1]) {
+                return true;
+            }
+            if left[1] < right[1] {
+                a.next();
+            } else {
+                b.next();
+            }
+        }
+        false
+    };
+
+    let mut levels = vec![low, high];
+    levels.extend(
+        a.segments.iter().chain(&b.segments)
+            .flat_map(|edge| [edge.a[1], edge.b[1]])
+            .filter(|y| low < *y && *y < high),
+    );
+    levels.sort_unstable_by(f64::total_cmp);
+    levels.dedup();
+    if levels.windows(2).any(|ys| overlap_at((ys[0] + ys[1]) / 2.0)) {
+        return true;
+    }
+
+    // A strict boundary crossing can create overlap between sampled scanlines.
+    a.segments.iter().any(|left| {
+        b.segments.iter().any(|right| {
+            let c = orientation(left.a, left.b, right.a);
+            let d = orientation(left.a, left.b, right.b);
+            let a = orientation(right.a, right.b, left.a);
+            let b = orientation(right.a, right.b, left.b);
+            c * d < 0.0 && a * b < 0.0
+        })
+    })
 }
 
 fn diagnose_thin_slices(
@@ -2501,10 +2653,11 @@ fn segment_crosses_rect(a: [f64; 2], b: [f64; 2], min: [f64; 2], max: [f64; 2]) 
     edges.iter().any(|(c, d)| segments_intersect(a, b, *c, *d))
 }
 
+fn orientation(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
 fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
-    fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    }
     fn on_segment(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> bool {
         p[0] >= a[0].min(b[0]) - 1e-9
             && p[0] <= a[0].max(b[0]) + 1e-9
@@ -2512,10 +2665,10 @@ fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> boo
             && p[1] <= a[1].max(b[1]) + 1e-9
     }
     let (o1, o2, o3, o4) = (
-        orient(a, b, c),
-        orient(a, b, d),
-        orient(c, d, a),
-        orient(c, d, b),
+        orientation(a, b, c),
+        orientation(a, b, d),
+        orientation(c, d, a),
+        orientation(c, d, b),
     );
     if o1 * o2 < 0.0 && o3 * o4 < 0.0 {
         return true;
@@ -4023,6 +4176,33 @@ mod nesting_tests {
             max_x: 100.0,
             max_y: 100.0,
         }
+    }
+
+    #[test]
+    fn assembly_overlap_respects_holes_and_part_ids() {
+        let outer = triangle(1, [[0.0, 0.0], [100.0, 0.0], [0.0, 100.0]]);
+        let mut hollow = outer.clone();
+        let mut hole = circle_entity([20.0, 20.0], 10.0);
+        hole.layer = "HOLES".into();
+        hollow.entities.push(hole);
+        let inside_hole = triangle(3, [[19.0, 19.0], [21.0, 19.0], [20.0, 21.0]]);
+        let edge_contact = triangle(3, [[100.0, 100.0], [100.0, 0.0], [0.0, 100.0]]);
+        let outline = profile_segments(&outer).unwrap();
+        assert!(profiles_overlap(&outline, &outline));
+        assert!(!profiles_overlap(&outline, &profile_segments(&edge_contact).unwrap()));
+
+        let layer = |slice_number, parts: Vec<DxfPart>| SliceBody {
+            slice_number,
+            offset_mm: 0.0,
+            profile: None,
+            islands: parts.into_iter().map(|profile| SliceIsland {
+                names: Vec::new(),
+                profile,
+            }).collect(),
+            body_names: Vec::new(),
+        };
+        let slices = [layer(1, vec![hollow]), layer(3, vec![outer, inside_hole])];
+        assert_eq!(unsupported_assembly_islands(&slices), ["A-3.2"]);
     }
 
     #[test]
