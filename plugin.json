@@ -1,13 +1,13 @@
 {
   "id": "stacked-slice",
   "name": "Stacked Slice DXF",
-  "version": "0.6.25",
-  "description": "Slices a mesh or solid body, previews the stock-thickness slabs, and nests their profiles for DXF output.",
+  "version": "0.6.32",
+  "description": "Creates stacked or interlocked slices from a solid or mesh and nests their cut profiles for DXF output.",
   "min_host_version": "0.55.0",
   "capabilities": ["commands@0.2", "dialog@0.1"],
   "runtime": {
     "module": "plugin.wasm",
-    "commands": ["document.inspect", "model.mesh", "component.list", "plugin.preview", "sketch.create", "sketch.line", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.circle.center", "sketch.cancel", "solid.shell", "solid.scale", "solid.extrude", "selection.delete", "browser.visibility", "appearance.assign", "view.fit", "component.create", "component.move_features"],
+    "commands": ["document.inspect", "inspect.interference", "model.mesh", "component.list", "plugin.preview", "sketch.create", "sketch.insert_dxf", "sketch.finish", "sketch.line", "sketch.fit_curves_to_section", "sketch.loose_ends", "sketch.loose_ends.tie", "sketch.inspect", "sketch.constraint.coincident", "sketch.circle.center", "sketch.cancel", "solid.shell", "solid.scale", "solid.extrude", "selection.delete", "browser.visibility", "appearance.assign", "view.fit", "component.create", "component.move_features"],
     "entries": [{
       "name": "stack",
       "effect": "edit",
@@ -37,7 +37,7 @@
           "rotation_x_deg": {"type": "number", "title": "Slice rotation X", "description": "Euler rotation about world X, then Y, then Z. Z also rotates the section plane within its normal direction.", "default": 0, "unit": "deg"},
           "rotation_y_deg": {"type": "number", "title": "Slice rotation Y", "default": 0, "unit": "deg"},
           "rotation_z_deg": {"type": "number", "title": "Slice rotation Z", "default": 90, "unit": "deg"},
-          "set2_enabled": {"type": "boolean", "title": "Use second slice direction", "default": false, "x-solidcraft-section": "Slice Direction 2"},
+          "set2_enabled": {"type": "boolean", "title": "Interlock with a second slice direction", "description": "Laps crossing slices from opposite sides. Use a different angle from Slice Direction 1.", "default": false, "x-solidcraft-section": "Slice Direction 2"},
           "set2_distribution": {"type": "string", "title": "Slice distribution", "enum": ["spacing", "count"], "default": "spacing"},
           "set2_slice_count": {"type": "integer", "title": "Requested slice count", "default": 20, "minimum": 1},
           "set2_spacing_mm": {"type": "number", "title": "Slice spacing", "default": 3, "minimum": 0.1, "unit": "mm"},
@@ -54,12 +54,15 @@
           "sheet_margin_mm": {"type": "number", "title": "Sheet edge margin", "default": 5, "minimum": 0, "unit": "mm"},
           "part_spacing_mm": {"type": "number", "title": "Spacing between parts", "default": 1, "minimum": 0, "unit": "mm"},
           "nesting_method": {"type": "string", "title": "Nesting method", "enum": ["rectangles", "contours"], "default": "rectangles", "description": "Contours tries to fit parts into open space between exterior cut outlines to save sheets."},
-          "kerf_mm": {"type": "number", "title": "Laser kerf", "description": "Full cut width. Subtracted once from the dowel-hole diameter.", "default": 0.05, "minimum": 0, "unit": "mm"},
-          "fit_tolerance_mm": {"type": "number", "title": "Joint fit tolerance", "description": "Signed diameter adjustment for dowel holes. Positive is looser and negative is tighter.", "default": 0, "unit": "mm"},
-          "assembly_step": {"type": "integer", "title": "Assembly preview step", "description": "Set to 0 for all parts. Increase by one to reveal the next part in DXF label order. Applies only to single-direction live previews.", "default": 0, "minimum": 0, "x-solidcraft-section": "Assembly"},
-          "export_individual": {"type": "boolean", "title": "Separate DXF files", "description": "Export one DXF for each stock sheet.", "default": true, "x-solidcraft-section": "Export"},
-          "export_combined": {"type": "boolean", "title": "Combined DXF with all sheets", "description": "Export all sheets side by side in one model-space DXF.", "default": true},
-          "export_zip": {"type": "boolean", "title": "ZIP of separate DXFs", "description": "Export one ZIP containing a DXF for each stock sheet.", "default": true},
+          "kerf_mm": {"type": "number", "title": "Laser kerf", "description": "Full cut width. Subtracted once from each interlocking slot width or dowel-hole diameter.", "default": 0.05, "minimum": 0, "unit": "mm"},
+          "fit_tolerance_mm": {"type": "number", "title": "Joint fit tolerance", "description": "Signed adjustment to the interlocking slot width or dowel-hole diameter. Positive loosens the fit. Negative tightens it.", "default": 0, "unit": "mm"},
+          "assembly_step": {"type": "integer", "title": "Assembly preview step", "description": "Set to 0 for all parts. Increase by one to reveal the next part in DXF label order. Applies only to single-direction live previews.", "default": 0, "minimum": 0, "x-solidcraft-section": "Assembly", "x-solidcraft-visible-when": {"field":"set2_enabled","eq":false}},
+          "assembly_interlock_status": {"type": "string", "title": "Interlock checks", "description": "Checks planned joints before Run. Run verifies the cut solids and reports any additional errors in Messages.", "default": "Live", "x-solidcraft-section": "Assembly", "x-solidcraft-visible-when": {"field":"set2_enabled","eq":true}},
+          "accept_interlock_errors": {"type": "boolean", "title": "Allow export with interlock errors", "description": "Write selected files even if Run finds disconnected parts, unverified cuts, or interference. Run can always create the model and editable layout for review.", "default": false, "x-solidcraft-visible-when": {"field":"set2_enabled","eq":true}},
+          "create_editable_layout": {"type": "boolean", "title": "Create editable sheet layout", "description": "Add native cut and guide sketches under Nested Sheet DXF. Edit the cut sketches and use Save As DXF when ready.", "default": true, "x-solidcraft-section": "Export"},
+          "export_individual": {"type": "boolean", "title": "Separate DXF files", "description": "Export one DXF for each stock sheet at Run.", "default": false},
+          "export_combined": {"type": "boolean", "title": "Combined DXF with all sheets", "description": "Export all sheets side by side in one model-space DXF.", "default": false},
+          "export_zip": {"type": "boolean", "title": "ZIP of separate DXFs", "description": "Export one ZIP containing a DXF for each stock sheet.", "default": false},
           "export_preview_svg": {"type": "boolean", "title": "2D layout preview (SVG)", "description": "Write a browser-viewable preview of all packed sheets, including part labels and margins.", "default": false},
           "export_pdf": {"type": "boolean", "title": "PDF sheets", "description": "Export a vector PDF with one full-size page per sheet and part labels.", "default": false},
           "export_eps": {"type": "boolean", "title": "EPS sheets", "description": "Export one full-size vector EPS per sheet with part labels.", "default": false},
@@ -69,6 +72,7 @@
       "slots": [{"kind": "ribbon", "name": "Model"}]
     }],
     "permissions": {
+      "command_groups": ["file"],
       "files": [{"name": "exports", "write": true}]
     },
     "limits": {"fuel": 10000000000, "memory_mib": 64, "deadline_ms": 30000, "host_calls": 5000}

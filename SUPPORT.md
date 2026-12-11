@@ -6,7 +6,7 @@ Use the channel that best matches what you need. This repository is a volunteer-
 
 Before opening an issue:
 
-1. Check [Use the plugin](README.md#use-the-plugin) and [Current limits](README.md#current-limits).
+1. Check [Use the plugin](README.md#use-the-plugin) and [limits and detailed functionality](Functionality.md#current-limits).
 2. Confirm that you are using SolidCraft 0.55.0 or later and note your plugin version.
 3. For assembly preview or red-slice warnings, try the [desktop assembly check](tests/README.md#desktop-assembly-check).
 

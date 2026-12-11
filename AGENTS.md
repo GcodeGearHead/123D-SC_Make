@@ -6,7 +6,7 @@ This file is the contributor guide for LLM coding agents working on 123D-SC_Make
 
 Before changing code, read:
 
-1. `README.md` for current behavior, supported SolidCraft version, build commands, and installation constraints.
+1. `README.md` for installation and build commands, and [Functionality.md](Functionality.md) for behavior and limits.
 2. `ROADMAP.md`, especially **Next Planned Feature Timeline**, for the intended feature sequence and acceptance concerns.
 3. `plugin.json`, `wit/plugin.wit`, and the relevant parts of `src/lib.rs` to understand the manifest, host interface, and existing implementation.
 4. The build scripts in `scripts/` before changing packaging or release behavior.
@@ -23,7 +23,7 @@ Use the installed target release's documentation and schemas when they differ fr
 
 ## Current product state
 
-The checked-in 0.6.25 package provides independent stacked slicing, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, single-direction assembly stepping, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
+The 0.6.32 package provides live interlock checks under Assembly, measured weak-stock warnings, editable per-sheet DXF sketches by default, opt-in file export with explicit acceptance of unresolved interlock errors, solid interference checks, model-only runs, stacked slicing, balanced two-direction half-lap slots per mating island pair, optional face-selected hollowing, stock and material presets, solid final sizing, dowel kerf and fit tolerance, slice omission, section recovery and diagnostics, optional contour nesting, material-utilization reporting, three DXF output modes, single-direction assembly stepping, and bright red overlap warnings after Run. See [the README](README.md) and [roadmap](ROADMAP.md) for supported features and open work.
 
 Preserve this stable workflow while adding features. Keep experimental algorithms opt-in until their geometry, preview, assembly behavior, and exports have been validated. Do not describe a planned or partially implemented feature as available.
 

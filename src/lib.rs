@@ -79,6 +79,7 @@ struct PackSheet {
     row_h: f64,
 }
 
+mod interlock;
 mod sheet_export;
 
 struct Plugin;
@@ -136,6 +137,14 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
         patches.insert("assembly_step".into(), json!({"visible": !second_enabled}));
+        patches.insert(
+            "assembly_interlock_status".into(),
+            json!({"visible": second_enabled, "enabled": false, "hint": "Select a body and set both slice directions to check the planned joints."}),
+        );
+        patches.insert(
+            "accept_interlock_errors".into(),
+            json!({"visible": second_enabled}),
+        );
         patches.insert("connect_slices".into(), json!({"visible": !second_enabled}));
         patches.insert("rod_diameter_mm".into(), json!({"visible": dowels_enabled, "hint": if dowels_enabled { "Preview keeps every slice; unreachable slices are red and their numbers appear in the warning." } else { "" }}));
         let custom_material = preset(&values, "material_profile") == "Custom";
@@ -267,6 +276,18 @@ impl exports::craft::plugin::dialog_provider::Guest for Plugin {
                 "set2_slice_count".into(),
                 json!({"hint": format!("Maximum possible: {max2} slices")}),
             );
+            let mut effective_values = values.clone();
+            for key in ["spacing_mm", "set2_spacing_mm"] {
+                if let Some(spacing) = patches.get(key).and_then(|patch| patch.get("value")) {
+                    effective_values[key] = spacing.clone();
+                }
+            }
+            let hint = interlock::dialog_checks(&effective_values, body, [min, max], thickness)
+                .unwrap_or_else(|| "Live section checks are unavailable at these settings. Run checks the cut solids and keeps the model for review.".into());
+            patches.insert(
+                "assembly_interlock_status".into(),
+                json!({"enabled": false, "hint": hint}),
+            );
         }
         Ok(Value::Object(patches).to_string())
     }
@@ -321,6 +342,7 @@ struct SliceIsland {
 struct SliceBody {
     slice_number: usize,
     offset_mm: f64,
+    plane_offset_mm: f64,
     profile: Option<DxfPart>,
     islands: Vec<SliceIsland>,
     body_names: Vec<String>,
@@ -652,8 +674,62 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
     let mut sketches = Vec::new();
     let mut generated_features = Vec::new();
     let mut slice_diagnostics = Vec::new();
-    let capture_profiles = !preview || !second_enabled;
-    let set1 = create_slice_set(
+    let family1 = interlock::Family {
+        normal: direction1,
+        axes: axes1,
+    };
+    let family2 = direction2.map(|normal| interlock::Family {
+        normal,
+        axes: axes2,
+    });
+    let joint_geometry = match family2 {
+        Some(family) => {
+            interlock::JointGeometry::new(family1, family, thickness, kerf, fit_tolerance)?
+        }
+        None => None,
+    };
+    let create_editable_layout = params
+        .get("create_editable_layout")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let export_individual = params
+        .get("export_individual")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_combined = params
+        .get("export_combined")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_zip = params
+        .get("export_zip")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_preview_svg = params
+        .get("export_preview_svg")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_pdf = params
+        .get("export_pdf")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let export_eps = params
+        .get("export_eps")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let exports_requested = [
+        export_individual,
+        export_combined,
+        export_zip,
+        export_preview_svg,
+        export_pdf,
+        export_eps,
+    ]
+    .into_iter()
+    .any(|enabled| enabled);
+    let layout_requested = create_editable_layout || exports_requested;
+    let capture_layout = !preview && layout_requested;
+    let capture_profiles = capture_layout || !second_enabled || joint_geometry.is_some();
+    let mut set1 = create_slice_set(
         &body_name,
         &mesh,
         1,
@@ -670,7 +746,7 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         &mut slice_diagnostics,
         None,
     )?;
-    let set2 = if let Some(direction2) = direction2 {
+    let mut set2 = if let Some(direction2) = direction2 {
         // When both sets use the same oriented planes and stock thickness, a
         // coincident slice is the same solid and section profile. Reuse that
         // result instead of spending several host calls on duplicate geometry.
@@ -715,6 +791,168 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         } else {
             format!("No slices were generated. {warning}")
         }));
+    }
+    let mut interlock_warning = String::new();
+    let mut interlock_errors = false;
+    let interlocking = if let (Some(geometry), Some(family2)) = (&joint_geometry, family2) {
+        let report = interlock::cut_slots(
+            [&mut set1, &mut set2],
+            [family1, family2],
+            geometry,
+            thickness,
+            capture_layout,
+            created,
+            &mut sketches,
+            &mut generated_features,
+        )?;
+        let unjoined = report
+            .unjoined
+            .iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>();
+        let mut bodies = report
+            .unjoined
+            .iter()
+            .flat_map(|(_, names)| names.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        bodies.sort_unstable();
+        bodies.dedup();
+        interlock_errors = report.has_errors();
+        let notice = [
+            (!report.disconnected.is_empty()).then(|| {
+                let parts = report.disconnected.iter().map(|(part, _)| part.as_str()).take(12).collect::<Vec<_>>().join(", ");
+                format!("{} part(s) form separate assemblies: {parts}.", report.disconnected.len())
+            }),
+            (!unjoined.is_empty()).then(|| {
+                let shown = unjoined
+                    .iter()
+                    .take(12)
+                    .map(|name| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let extra = unjoined.len().saturating_sub(12);
+                let rest = if extra == 0 {
+                    String::new()
+                } else {
+                    format!(" and {extra} more")
+                };
+                format!(
+                    "No verified half-lap joint for {} part(s): {shown}{rest}.",
+                    unjoined.len()
+                )
+            }),
+            report.rejected.first().map(|crossing| {
+                let name = |set: usize| {
+                    crossing["bodies"][set][0]
+                        .as_str()
+                        .unwrap_or("unknown part")
+                };
+                let reason = crossing["reason"].as_str().unwrap_or("unknown reason");
+                format!(
+                    "{} unverified crossing(s). First: {} with {} ({reason}).",
+                    report.rejected.len(),
+                    name(0),
+                    name(1)
+                )
+            }),
+            report.interferences.first().map(|overlap| {
+                let a = overlap["bodies"][0][0].as_str().unwrap_or("unknown part");
+                let b = overlap["bodies"][1][0].as_str().unwrap_or("unknown part");
+                let volume = overlap["volume_mm3"].as_f64().unwrap_or(0.0);
+                format!(
+                    "{} solid interference(s). Largest: {a} with {b} ({volume:.1} mm³).",
+                    report.interferences.len()
+                )
+            }),
+            report.weak_parts.first().map(|web| {
+                let part = web["part"].as_str().unwrap_or("unknown part");
+                let reason = web["reason"].as_str().unwrap_or("thin stock");
+                let width = web["width_mm"].as_f64().unwrap_or(0.0);
+                let minimum = web["minimum_mm"].as_f64().unwrap_or(thickness);
+                format!("{} weak stock warning(s). First: {part}, {reason} ({width:.2} mm, target {minimum:.2} mm).", report.weak_parts.len())
+            }),
+            (report.unchecked_crossings > 0).then(|| {
+                format!(
+                    "{} crossing(s) could not be checked for solid interference.",
+                    report.unchecked_crossings
+                )
+            }),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+        if !notice.is_empty() {
+            interlock_warning = format!("{notice} Review the affected parts before fabrication.");
+        }
+        let surviving: std::collections::HashSet<_> = set1
+            .iter()
+            .chain(&set2)
+            .flat_map(|slice| slice.body_names.iter().map(String::as_str))
+            .collect();
+        let mut warning_bodies = bodies.clone();
+        warning_bodies.extend(report.unchecked_bodies);
+        warning_bodies.extend(report.disconnected.iter().map(|(_, body)| body.clone()));
+        warning_bodies.extend(
+            report
+                .weak_parts
+                .iter()
+                .filter_map(|web| web["body"].as_str().map(str::to_string)),
+        );
+        warning_bodies.extend(
+            report
+                .rejected
+                .iter()
+                .chain(&report.interferences)
+                .flat_map(|crossing| {
+                    crossing["bodies"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|set| set.as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .filter(|name| surviving.contains(name))
+                        .map(str::to_string)
+                }),
+        );
+        warning_bodies.sort_unstable();
+        warning_bodies.dedup();
+        highlight_interlock_warnings(&warning_bodies)?;
+        Some(json!({
+            "joints": report.joints,
+            "rejected_joints": report.rejected.len(),
+            "rejected_crossings": report.rejected,
+            "unjoined_parts": unjoined,
+            "unjoined_bodies": bodies,
+            "warning_bodies": warning_bodies,
+            "interferences": report.interferences,
+            "disconnected_parts": report.disconnected.iter().map(|(part, _)| part).collect::<Vec<_>>(),
+            "weak_parts": report.weak_parts,
+            "has_errors": interlock_errors,
+            "unchecked_crossings": report.unchecked_crossings,
+            "slot_width_mm": geometry.width,
+            "warning": (!interlock_warning.is_empty()).then_some(&interlock_warning),
+        }))
+    } else if second_enabled {
+        interlock_errors = true;
+        interlock_warning = "Parallel slice directions produce no interlocking slots. Change the angle of Slice Direction 2.".into();
+        let mut warning_bodies = set1
+            .iter()
+            .chain(&set2)
+            .flat_map(|slice| slice.body_names.iter().cloned())
+            .collect::<Vec<_>>();
+        warning_bodies.sort_unstable();
+        warning_bodies.dedup();
+        highlight_interlock_warnings(&warning_bodies)?;
+        Some(
+            json!({"joints": 0, "has_errors": true, "warning_bodies": warning_bodies, "warning": interlock_warning}),
+        )
+    } else {
+        None
+    };
+    if !interlock_warning.is_empty() {
+        craft::plugin::log::log(craft::plugin::log::Level::Warn, &interlock_warning);
     }
     let unsupported_islands = if second_enabled {
         Vec::new()
@@ -843,52 +1081,46 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             )?;
         }
         commands::run("view.fit", "{}")?;
-        return Ok(json!({"preview": true, "assembly": assembly, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": if connect_slices {Some(kerf)} else {None}, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands)}).to_string());
+        return Ok(json!({"preview": true, "assembly": assembly, "interlocking": interlocking, "body": body_name, "slice_sets": [set1.len(), set2.len()], "planned_slices": [positions1.len(), positions2.len()], "dowel_holes": dowel_placement.plans.len(), "dowel_diameter_mm": if connect_slices {Some(rod_diameter)} else {None}, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning)}).to_string());
+    }
+
+    let export_blocked = exports_requested
+        && interlock_errors
+        && !params["accept_interlock_errors"].as_bool().unwrap_or(false);
+    let export_block_reason = "Files withheld. Resolve the interlock errors or enable Allow export with interlock errors under Assembly.";
+    if export_blocked {
+        craft::plugin::log::log(craft::plugin::log::Level::Warn, export_block_reason);
+    }
+    let Value::Object(mut run_result) = json!({
+        "body": body_name, "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
+        "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
+        "model_size_mm": model_size,
+        "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
+        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": (connect_slices || joint_geometry.is_some()).then_some(kerf), "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
+        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands, &interlock_warning),
+        "interlocking": interlocking
+    }) else {
+        unreachable!()
+    };
+    run_result.insert("component".into(), json!(OUTPUT_COMPONENT));
+    run_result.insert("export_formats".into(), json!({"individual": !export_blocked && export_individual, "combined": !export_blocked && export_combined, "zip": !export_blocked && export_zip, "preview_svg": !export_blocked && export_preview_svg, "pdf": !export_blocked && export_pdf, "eps": !export_blocked && export_eps}));
+    if export_blocked {
+        run_result.insert("export_blocked".into(), json!(export_block_reason));
+    }
+    if !create_editable_layout && (!exports_requested || export_blocked) {
+        finish_slices(generated_features, sketches, created)?;
+        run_result.extend([
+            ("sections_written".into(), json!(0)),
+            ("sheets".into(), json!(0)),
+            ("files".into(), json!([])),
+            ("output".into(), json!("slice model only")),
+        ]);
+        return Ok(Value::Object(run_result).to_string());
     }
 
     let (requested_sheet_width, requested_sheet_height) = stock_sheet_size(params)?;
     let margin = nonnegative(params, "sheet_margin_mm", 5.0)?;
     let part_spacing = nonnegative(params, "part_spacing_mm", 1.0)?;
-    let export_individual = params
-        .get("export_individual")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let export_combined = params
-        .get("export_combined")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let export_zip = params
-        .get("export_zip")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let export_preview_svg = params
-        .get("export_preview_svg")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let export_pdf = params
-        .get("export_pdf")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let export_eps = params
-        .get("export_eps")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if ![
-        export_individual,
-        export_combined,
-        export_zip,
-        export_preview_svg,
-        export_pdf,
-        export_eps,
-    ]
-    .into_iter()
-    .any(|enabled| enabled)
-    {
-        return Err(invalid(
-            "export_individual",
-            "select at least one output format",
-        ));
-    }
     let usable_width = requested_sheet_width - 2.0 * margin;
     let usable_height = requested_sheet_height - 2.0 * margin;
     if usable_width <= 0.0 || usable_height <= 0.0 {
@@ -1004,16 +1236,18 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
                         i + 1,
                         sheets.len(),
                         utilization_percent(sheet_usage[i], stock_area),
-                    ),
+                        SheetDxfContent::All,
+                    )
+                    .into_bytes(),
                 )
             })
             .collect::<Vec<_>>()
     };
     let mut outputs = Vec::new();
-    if export_individual {
+    if !export_blocked && export_individual {
         outputs.extend(individual_files());
     }
-    if export_combined {
+    if !export_blocked && export_combined {
         outputs.push((
             format!("{prefix}-all-sheets.dxf"),
             multi_layout_dxf(
@@ -1027,10 +1261,10 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             ),
         ));
     }
-    if export_zip {
+    if !export_blocked && export_zip {
         outputs.push((format!("{prefix}.zip"), zip_store(&individual_files())));
     }
-    if export_preview_svg || export_pdf || export_eps {
+    if !export_blocked && (export_preview_svg || export_pdf || export_eps) {
         let layout = sheet_export::Layout::new(&sheets, sheet_width, sheet_height)?;
         if export_preview_svg {
             outputs.push((
@@ -1050,31 +1284,25 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
             );
         }
     }
+    finish_slices(generated_features, sketches, created)?;
+    let nested_layout = if create_editable_layout {
+        Some(create_nested_sheet_layout(
+            &sheets,
+            &sheet_usage,
+            stock_area,
+            sheet_width,
+            min,
+            max,
+        )?)
+    } else {
+        None
+    };
     for (name, bytes) in &outputs {
         files::write_file("exports", name, bytes.as_slice())?;
     }
-    let component_name = "Stacked Slice Output";
-    run_json(
-        "component.create",
-        json!({"name":component_name,"activate":false}),
-    )?;
-    let mut features = generated_features;
-    features.extend(sketches.iter().cloned());
-    if !features.is_empty() {
-        run_json(
-            "component.move_features",
-            json!({"features":features,"component":component_name}),
-        )?;
-    }
-    created.clear();
-    Ok(json!({
-        "body": body_name, "directions": [direction1, direction2], "distributions": [params.get("distribution"), if second_enabled { params.get("set2_distribution") } else { None }],
-        "effective_spacing_mm": [effective1,effective2], "material_thickness_mm": thickness,
-        "model_size_mm": model_size,
-        "slice_sets": [set1.len(),set2.len()], "planned_slices": [positions1.len(),positions2.len()],
-        "dowel_diameter_mm": if connect_slices { Some(rod_diameter) } else { None }, "kerf_mm": if connect_slices { Some(kerf) } else { None }, "fit_tolerance_mm": fit_tolerance, "dowel_cut_diameter_mm": connect_slices.then_some(hole_diameter), "dowel_holes": dowel_placement.plans.len(),
-        "unconnected_slices": unconnected_slice_numbers(&dowel_placement.unconnected_islands,&dowel_islands), "unconnected_islands": island_labels(&dowel_placement.unconnected_islands,&dowel_islands), "insufficient_hole_islands": island_labels(&dowel_placement.insufficient_islands,&dowel_islands), "slice_diagnostics": slice_diagnostics_json(&slice_diagnostics), "unsupported_assembly_islands": unsupported_islands, "warning": combined_warning(&slice_diagnostics, &dowel_placement, &dowel_islands, &unsupported_islands),
-        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height], "component": component_name, "export_formats": {"individual": export_individual, "combined": export_combined, "zip": export_zip, "preview_svg": export_preview_svg, "pdf": export_pdf, "eps": export_eps},
+    let Value::Object(export_result) = json!({
+        "sections_written": parts_count(&sheets), "sheets": sheets.len(), "sheet_size_mm": [sheet_width,sheet_height],
+        "nested_layout": nested_layout,
         "nesting_method": nesting_method,
         "nesting_sheets_saved": rectangle_sheet_count - sheets.len(),
         "material_utilization": {
@@ -1090,7 +1318,46 @@ fn run_stack_work(params: &Value, created: &mut Vec<String>) -> Result<String, P
         },
         "empty_sections_skipped": slice_diagnostics.iter().filter(|d| d.kind == "empty").count() + skipped, "files": outputs.iter().map(|(name,_)| name).collect::<Vec<_>>(),
         "output": "independent cross-section slices nested on user-sized stock sheets"
-    }).to_string())
+    }) else {
+        unreachable!()
+    };
+    run_result.extend(export_result);
+    Ok(Value::Object(run_result).to_string())
+}
+
+const OUTPUT_COMPONENT: &str = "Stacked Slice Output";
+
+fn finish_slices(
+    generated_features: Vec<String>,
+    sketches: Vec<String>,
+    created: &mut Vec<String>,
+) -> Result<(), PluginError> {
+    let component = run_json(
+        "component.create",
+        json!({"name":OUTPUT_COMPONENT,"activate":false}),
+    )?;
+    let mut features = generated_features;
+    features.extend(sketches.iter().cloned());
+    if !features.is_empty() {
+        run_json(
+            "component.move_features",
+            json!({"features":features,"component":component["component"]}),
+        )?;
+    }
+    created.clear();
+    Ok(())
+}
+
+const INTERLOCK_WARNING_APPEARANCE: &str = "Interlock warning";
+
+fn highlight_interlock_warnings(bodies: &[String]) -> Result<(), PluginError> {
+    if !bodies.is_empty() {
+        run_json(
+            "appearance.assign",
+            json!({"bodies":bodies,"color":"#ff0000","name":INTERLOCK_WARNING_APPEARANCE}),
+        )?;
+    }
+    Ok(())
 }
 
 fn slice_positions(
@@ -1600,10 +1867,12 @@ fn combined_warning(
     dowels: &DowelPlacement,
     islands: &[DowelIsland],
     unsupported: &[String],
+    interlock: &str,
 ) -> String {
     [
         slice_diagnostic_summary(diagnostics),
         dowel_warning(dowels, islands),
+        interlock.to_string(),
         if unsupported.is_empty() {
             String::new()
         } else {
@@ -1873,6 +2142,7 @@ fn create_slice_set(
             Ok(Some((profile, islands, body_names))) => slices.push(SliceBody {
                 slice_number,
                 offset_mm: *offset,
+                plane_offset_mm: safe_offset,
                 profile,
                 islands,
                 body_names,
@@ -3792,27 +4062,135 @@ fn utilization_label(percent: Option<f64>) -> String {
     )
 }
 
+#[derive(Clone, Copy)]
+enum SheetDxfContent {
+    All,
+    Cut,
+    Guides,
+}
+
 fn single_sheet_dxf(
     sheet: &PackSheet,
     sheet_number: usize,
     sheet_count: usize,
     percent: Option<f64>,
-) -> Vec<u8> {
+    content: SheetDxfContent,
+) -> String {
     let mut out = String::from(
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n3\n0\nLAYER\n2\nOUTLINE\n70\n0\n62\n1\n6\nCONTINUOUS\n0\nLAYER\n2\nHOLES\n70\n0\n62\n5\n6\nCONTINUOUS\n0\nLAYER\n2\nGUIDE\n70\n0\n62\n3\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
     );
-    out.push_str(&format!(
+    if !matches!(content, SheetDxfContent::Cut) {
+        out.push_str(&format!(
         "0\nTEXT\n8\nGUIDE\n10\n5\n20\n5\n40\n4\n1\nSHEET {sheet_number} OF {sheet_count} - {}\n",
         utilization_label(percent)
     ));
+    }
     let mut handle = 0x100u32;
     for placement in &sheet.placements {
         for entity in &placement.part.entities {
-            append_entity(&mut out, entity, placement, None, &mut handle);
+            let guide = entity.layer == "GUIDE";
+            if match content {
+                SheetDxfContent::All => true,
+                SheetDxfContent::Cut => !guide,
+                SheetDxfContent::Guides => guide,
+            } {
+                append_entity(&mut out, entity, placement, None, &mut handle);
+            }
         }
     }
     out.push_str("0\nENDSEC\n0\nEOF\n");
-    out.into_bytes()
+    out
+}
+
+fn create_nested_sheet_layout(
+    sheets: &[PackSheet],
+    sheet_usage: &[Option<f64>],
+    stock_area: f64,
+    sheet_width: f64,
+    min: [f64; 3],
+    max: [f64; 3],
+) -> Result<Value, PluginError> {
+    let tree = run_json("component.list", json!({"compact":true}))?;
+    let used_names = tree["components"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|component| component["name"].as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let name = (1..)
+        .map(|number| {
+            if number == 1 {
+                "Nested Sheet DXF".to_string()
+            } else {
+                format!("Nested Sheet DXF ({number})")
+            }
+        })
+        .find(|name| !used_names.contains(name.as_str()))
+        .unwrap();
+    let component = run_json("component.create", json!({"name":name,"activate":false}))?;
+    let component_id = component
+        .get("component")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            invalid(
+                "create_editable_layout",
+                "SolidCraft did not identify the new sheet component",
+            )
+        })?;
+
+    // Each sketch keeps the DXF's local 1:1 coordinates. Its plane is placed
+    // beside the model, with the sheets laid out side by side.
+    let gap = 20.0;
+    let mut features = Vec::new();
+    let mut layouts = Vec::with_capacity(sheets.len());
+    for (index, sheet) in sheets.iter().enumerate() {
+        let number = index + 1;
+        let origin = [
+            max[0] + gap + index as f64 * (sheet_width + gap),
+            min[1],
+            min[2],
+        ];
+        let percent = utilization_percent(sheet_usage[index], stock_area);
+        let mut names = Vec::with_capacity(2);
+        for (role, content) in [
+            ("Cut", SheetDxfContent::Cut),
+            ("Guides", SheetDxfContent::Guides),
+        ] {
+            let name = format!("Sheet {number:03} {role}");
+            let sketch = run_json(
+                "sketch.create",
+                json!({
+                    "name":name,
+                    "plane":{"origin":origin,"x_dir":[1,0,0],"y_dir":[0,1,0]},
+                }),
+            )?;
+            let actual_name = sketch["name"].as_str().unwrap_or(&name);
+            let dxf = single_sheet_dxf(sheet, number, sheets.len(), percent, content);
+            run_json(
+                "sketch.insert_dxf",
+                json!({"text":dxf,"fixed":false,"group":false}),
+            )?;
+            run_json("sketch.finish", json!({}))?;
+            let id = sketch["sketch"].as_u64().ok_or_else(|| {
+                invalid(
+                    "create_editable_layout",
+                    format!("SolidCraft did not identify {actual_name}"),
+                )
+            })?;
+            features.push(id);
+            names.push(actual_name.to_string());
+        }
+        layouts.push(json!({"sheet":number,"cut_sketch":names[0],"guide_sketch":names[1]}));
+    }
+    run_json(
+        "component.move_features",
+        json!({"features":features,"component":component_id}),
+    )?;
+    run_json(
+        "browser.visibility",
+        json!({"items":features,"visible":true}),
+    )?;
+    Ok(json!({"component":component["name"],"component_id":component_id,"sheets":layouts}))
 }
 
 fn multi_layout_dxf(
@@ -4213,6 +4591,7 @@ mod nesting_tests {
         let layer = |slice_number, parts: Vec<DxfPart>| SliceBody {
             slice_number,
             offset_mm: 0.0,
+            plane_offset_mm: 0.0,
             profile: None,
             islands: parts
                 .into_iter()

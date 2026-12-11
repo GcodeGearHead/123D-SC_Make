@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"export_individual":false,"export_combined":false,"export_zip":false,"export_preview_svg":false,"export_pdf":false,"export_eps":false,"distribution":"count","slice_count":4,"create_editable_layout":false},"expect":{"reply":{"result":{"slice_sets":[4,0],"sections_written":0,"files":[]}},"model":{"body_count":5}}}

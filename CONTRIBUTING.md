@@ -6,7 +6,7 @@ You do not need to be a Rust developer to help. People who use SolidCraft, desig
 
 ## Before you start
 
-- Read the [README](README.md) to understand the plugin's current capabilities and limitations.
+- Start with the [README](README.md) for installation and the [functionality guide](Functionality.md) for supported workflows and limits.
 - Check the [roadmap](ROADMAP.md) to see the project's current direction.
 - Search existing issues before opening a new one, so related reports and proposals can be discussed together.
 - For substantial changes, open an issue first and describe the problem or opportunity. Wait for maintainer feedback before investing significant effort. This helps avoid duplicated work and confirms that the proposed direction fits the project.

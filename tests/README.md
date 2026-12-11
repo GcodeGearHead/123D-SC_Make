@@ -8,6 +8,8 @@ The 6 mm cat case uses the existing attributed cat mesh, uniformly scaled 3× an
 
 The hollowing cases cover a box and a curved concave solid, including Z-only and combined slice rotations so cavity profiles remain present.
 
+The interlocking box cases check perpendicular slot width and removed area, angled grids with multiple joints, and invalid fit settings. The concave cases check 42 half-laps with zero kerf, no remaining interference and an export with weak-wall warnings. The cat cases exercise tilted interlocking, keeping the model and editable layout when errors withhold export, and explicitly accepting those errors to write files. The model-only cases check that Run keeps slices and ignores sheet settings when the layout and file exports are off. The editable-sheet case checks that the default layout creates cut and guide sketches with no files. The hollow-box case checks explicit DXF export with the layout off. Rust tests check independent island splits, gaps in shared material, and rejection of slots that sever stock.
+
 The regression cases also cover stock presets, uniform and per-axis sizing, fit tolerance, material utilization, and the contour nesting export mode. Contour clearance and interior label placement have focused Rust tests in `src/lib.rs`. The two-sheet vector export and preview-only cases check optional outputs and filenames. The writer test in `src/sheet_export.rs` checks page dimensions, closed paths, and rotated labels in SVG, PDF, and EPS. See the [build instructions](../README.md#build-from-source) and [roadmap](../ROADMAP.md).
 
 Run from the repository root after building:

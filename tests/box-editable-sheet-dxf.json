@@ -1,0 +1,1 @@
+{"entry":"stack","design":"box_reference.sc","params":{"distribution":"count","slice_count":4},"expect":{"reply":{"result":{"files":[],"nested_layout":{"component":"Nested Sheet DXF","sheets":[{"sheet":1,"cut_sketch":"Sheet 001 Cut","guide_sketch":"Sheet 001 Guides"}]}}},"model":{"body_count":5}}}

@@ -1,0 +1,1 @@
+{"entry":"stack","design":"cat_model.sc","params":{"distribution":"count","slice_count":10,"set2_enabled":true,"set2_distribution":"count","set2_slice_count":10,"export_individual":false,"export_combined":true,"export_zip":false},"expect":{"reply":{"result":{"files":[],"interlocking":{"has_errors":true},"nested_layout":{"component":"Nested Sheet DXF"}}}}}

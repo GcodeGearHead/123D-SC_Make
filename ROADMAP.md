@@ -1,39 +1,10 @@
 # Roadmap
 
-## Available in 0.6.25
+## Available in 0.6.32
 
-The [0.6.25 package](dist/stacked-slice.zip) passed package inspection and all 32 [regression cases](tests/README.md) on SolidCraft CLI 0.59.0 with a 5,000-call ceiling. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
+The [0.6.32 package](dist/stacked-slice.zip) passed package inspection and all 42 [regression cases](tests/README.md) on SolidCraft CLI 0.60.2 with a 5,000-call ceiling. Earlier maintainer checks verified DXF scale, outlines, layers, and output modes in CAD and CAM software, plus PDF and EPS import in CAM software.
 
-- Step through a single-direction stack in DXF part order. Parts with no projected material overlap in the preceding generated layer are bright red after Run.
-- Organize the dialog into Setup, Scaling, two slice directions, Manufacturing, Assembly, and Export.
-- Slice solids and meshes into material-thickness slabs with one or two independently configured directions.
-- Optionally remove user-picked face(s) and hollow the selected solid inward at a chosen wall thickness before slicing; section profiles preserve the cavity under all slice rotations. Mesh bodies show a prompt to convert to solid first.
-- Use the supplied cat-and-slices SVG as the plugin icon (optimized to meet host icon limits).
-- Set each active direction by count or spacing and Euler rotation; automatic spacing follows the projected body extent, and the dialog reports the maximum possible count.
-- Preview disconnected section islands as separate bodies.
-- Transform mesh vertices into world coordinates before prechecking slice intersections; skip empty layers and nudge planes away from mesh vertices/edges (0.6.14).
-- Recover failed fitted sections from closed tessellated contours at the same slice plane.
-- Report empty and invalid sections; flag potentially thin profiles using a conservative projected bounding-box estimate. Omit numbered slices independently in either active direction.
-- Optionally add kerf-compensated round dowel holes to the first slice set when the second set is off. The planner seeks two spaced holes per island and shared indexing locations across neighboring slices; islands that cannot meet those conditions are retained, highlighted, and named in warnings.
-- Choose stock-sheet presets and material-thickness profiles, or supply custom values.
-- Resize a solid to a target longest dimension or specific X, Y, and Z dimensions.
-- Set kerf and signed fit tolerance for round dowel holes. Mesh preparation guidance points to SolidCraft’s Reduce Mesh and Convert Mesh commands.
-- Nest profiles using bounding rectangles, with 90-degree rotation, part spacing, and margins. Stock dimensions start at 400 mm and grow to fit the largest part.
-- Optionally compact the rectangular layout using exterior contour clearance checks to save sheets.
-- Report material utilization from exported cut contours and exclude holes from part area. Include each sheet’s percentage in the DXF guide text.
-- Independently enable per-sheet DXFs, one combined model-space DXF with sheets side by side, and a ZIP of per-sheet DXFs.
-- Export outlines, openings and dowel holes, and non-cutting guides on separate color-coded layers. Add part labels, assembly identifiers, island suffixes, and a sheet-to-model map in the combined DXF.
-- Move generated slice and dowel features into a `Stacked Slice Output` component within the feature tree while preserving world positions.
-
-## Current limits
-
-| Area | Current limitation |
-|---|---|
-| Interlocking | Half-lap slots between slice directions are not implemented. Dowel holes are a separate option and only work with the second direction disabled. |
-| Nesting | Contour nesting uses a bounded search and treats internal holes as occupied. The 2D sheet preview opens in a browser. |
-| Assembly | Manual stepping is available in one direction. Two-direction assembly, animation, and broader structural checks remain planned. |
-| Construction modes | Radial slicing, curved slicing, folded panels, and angled 3D slices are not implemented. |
-| Export | PDF and EPS contain cut paths and part labels. Sliced STL/OBJ export remains planned. |
+See the [functionality guide](Functionality.md) for the controls, output formats, and [current limits](Functionality.md#current-limits).
 
 ## Next Planned Feature Timeline
 
@@ -50,7 +21,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Avoid a redundant `sketch.loose_ends.tie` host call when a fitted section profile is already tied (included in 0.6.13).
 - [x] Transform mesh prechecks from component-local into world coordinates so moved/scaled components do not pass empty planes to section fitting (0.6.14).
 - [x] Reuse coincident slice planes across matching direction sets to avoid duplicate section, sketch, repair, and extrusion host calls (0.6.15).
-- [x] Confirm preview cleanup follows SolidCraft's dialog contract: previews run in disposable scratch sessions that are discarded on cancellation or replaced inputs; errors roll back the run. [Host preview contract](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#preview). Direct CLI `plugin.run` calls with `preview: true` are committed runs and do not test dialog cleanup.
+- [x] Confirm preview cleanup follows SolidCraft's dialog contract: previews run in disposable scratch sessions that are discarded on cancellation or replaced inputs; errors roll back the run. [Host preview contract](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#preview). Use the desktop dialog to check cancellation and preview replacement.
 - [x] Validate one and two slice directions across the reference designs at practical counts; maintainer validated both directions for every model, and all 17 regression cases pass under the standard 256-call limit (0.6.15).
 - [x] Report empty and invalid sections, flag potentially thin profiles using a conservative bounding-box estimate, and allow individual slices to be omitted by 1-based number or range per direction.
 
@@ -70,7 +41,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Configure count/spacing and Euler rotation independently for two slice sets; the second set is optional. Euler Z rotates the section plane within its normal direction.
 - [x] Derive automatic spacing from projected body extent, enforce material-thickness minimum spacing, and report the maximum possible count.
 - [x] Preview disconnected section islands as separate bodies and highlight/name islands that cannot satisfy dowel-placement checks.
-- [ ] Add a draggable slice-plane gizmo when SolidCraft exposes plugin viewport drag events and lets them update command dialog fields. SolidCraft 0.59.0 and the current public plugin API lack this binding. Use the independent numeric Euler controls and live preview for both slice sets. [SolidCraft plugin API](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#computed-fields-with-an-optional-dialog-hook)
+- [ ] Add a draggable slice-plane gizmo when SolidCraft exposes plugin viewport drag events and lets them update command dialog fields. The plugin currently uses numeric Euler controls and live preview for both sets. [SolidCraft plugin API](https://github.com/tangency-labs/solidcraft/blob/main/docs/plugins.md#computed-fields-with-an-optional-dialog-hook)
 - [x] Allow users to omit individual slices by 1-based number or range independently for each direction.
 - [x] Report empty/invalid sections and flag potentially thin slices using a conservative bounding-box estimate; structural support analysis remains future work.
 
@@ -79,6 +50,7 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Pack bounding rectangles on custom sheets with margins, spacing, and 90-degree rotation.
 - [x] Grow undersized stock dimensions to fit the largest part plus margins.
 - [x] Offer separate per-sheet DXFs, a combined model-space DXF, and a ZIP of per-sheet DXFs as independent options.
+- [x] Create an editable **Nested Sheet DXF** component in SolidCraft with separate cut and guide sketches per sheet. Enable it by default and let users edit and save a sketch as DXF independently of file export. [Editable sheet workflow](Functionality.md#editable-sheets-in-solidcraft) · [Regression case](tests/box-editable-sheet-dxf.json)
 - [x] Place cut contours, openings/dowel holes, and non-cutting guides on separate DXF layers.
 - [x] Add centered part and assembly labels, island subassembly suffixes, and a combined-DXF sheet-to-model map.
 - [x] Report material utilization per sheet and across all exported sheets.
@@ -94,20 +66,24 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [x] Generate stable identifiers such as `A-1`, `B-1`, and island suffixes such as `A-1.1`.
 - [x] Include sheet-to-model mapping and slice-axis direction in the combined DXF.
 - [x] Keep islands with unsafe/incomplete dowel layouts and name/highlight them in preview warnings.
-- [ ] Add an ordered 3D assembly guide or step preview that builds the model one part at a time. Single-direction stepping shipped in 0.6.25 and was verified on the headless host. Live dialog validation remains pending.
-- [ ] Add general structural diagnostics for unsupported stacked pieces and ambiguous assembly beyond dowel checks. The 0.6.25 single-direction check reports parts whose profiles have no material overlap with the preceding generated layer. Wider structural and ambiguous-assembly checks remain open.
+- [x] Add an ordered single-direction assembly preview that reveals one part at a time. Shipped in 0.6.25 and verified on the headless host.
+- [ ] Validate stacked stepping in the desktop dialog and extend assembly guidance to interlocked sets.
+- [x] Report stacked parts whose profiles have no material overlap with the preceding generated layer. [Regression case](tests/cat-assembly-warning.json)
+- [ ] Extend the structural diagnostics for stacked pieces and ambiguous assemblies.
 
 #### Phase 6 — Interlocked slices
 
-- [ ] Specify supported slice-set relationships and insertion directions before implementing cuts.
-- [ ] Calculate half-lap intersections using material thickness, kerf, and fit tolerance.
-- [ ] Reject or flag slots that break outlines, create unmanufacturable slivers, or cannot slide into place.
-- [ ] Highlight each slot and mating part in preview; do not generate invalid cuts.
-- [ ] Validate on reference designs before exposing slot cutting as an explicit option.
+- [x] Use two non-parallel slice directions with opposite slot entry sides along their shared intersection.
+- [x] Split shared material length equally along each crossing and size slots using stock thickness, angle, kerf, and fit tolerance.
+- [x] Reject slots that sever stock, lack slot walls, or interfere with another joint. Check connectivity and interference in the finished solids.
+- [x] Report interlock issues under **Assembly** when live section checks are available. Measure thin slot walls and webs, highlight affected bodies after Run, and require acceptance before writing files with unresolved errors. [Interlock checks](Functionality.md#interlock-checks)
+- [ ] Verify material-dependent ligament strength and the full insertion path.
+- [ ] Highlight individual slots and their mating parts in the viewport preview.
+- [x] Verify box and tilted mesh reference designs on the headless host before enabling slot cutting in the plugin.
 
 #### Phase 7 — Other 123D Make construction modes
 
-- [ ] Implement radial slices with a configurable axis, rib count, ring spacing, and validated assembly order.
+- [ ] Implement radial slices around an arbitrary vertical axis, with a configurable rib count and validated assembly order.
 - [ ] Implement curved slices along a controllable path or spine; validate section continuity and manufacturable outlines.
 - [ ] Implement folded panels with editable seams, fold lines, and joining tabs.
 - [ ] Implement angled 3D slices and validate stock thickness and export geometry.
@@ -121,6 +97,20 @@ Keep the current workflow stable while new algorithms are developed behind separ
 - [ ] Update screenshots, installation instructions, known limitations, and the completed checklist for each release.
 
 ## Completed
+
+- [x] Report interlock issues under Assembly before Run. Check connection to the main assembly and report measured weak slot walls and webs. Keep the model editable and require acceptance to export files with unresolved errors in 0.6.32.
+
+- [x] Plan independent entry sides for disconnected slice bodies in 0.6.31.
+
+- [x] Make the editable SolidCraft sheet layout independent of file exports in 0.6.30. Check the finished solids for interlock interference.
+
+- [x] Package editable SolidCraft sketches for separate DXF sheets in 0.6.29. Keep labels in corresponding guide sketches.
+
+- [x] Package model-only runs and non-blocking interlock warnings in 0.6.28. Show warning guidance in Assembly and list affected bodies in the run result.
+
+- [x] Package island-level joint planning and explicit acceptance of unresolved interlocks in 0.6.27.
+
+- [x] Package two-direction interlocking in 0.6.26. Balance half-lap slots across shared section material and use the cut profiles for preview and export.
 
 - [x] Package single-direction assembly stepping, bright red overlap warnings after Run, and the regrouped dialog in 0.6.25. Verify the warning fixture and headless preview.
 
@@ -157,11 +147,11 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
 
 2. **Manufacturing and material settings**
    - **Available:** Stock presets, custom dimensions, margins, part spacing, and automatic minimum fit.
-   - **Partial:** Kerf compensation is available for dowel-hole diameter. General joint/slot tolerance compensation is not implemented.
+   - **Complete:** Apply kerf and signed fit compensation to dowel-hole diameters and interlocking slot widths.
 
 3. **Slicing and construction algorithms**
-   - **Complete:** Stacked slices with two independently configured directions.
-   - **Planned:** Interlocked half-lap slices, curved slices, radial slices, folded panels, and angled 3D slices.
+   - **Complete:** Single-direction stacked slices and two-direction interlocked half-lap slices.
+   - **Planned:** Radial slices around an arbitrary vertical axis, curved slices, folded panels, and angled 3D slices.
 
 4. **Slice manipulation and structural analysis**
    - **Partial:** Numeric Euler controls, count/spacing settings, preview, and omission by 1-based slice number/range are available. A draggable viewport gizmo, reordering, and arbitrary individual slice editing are not.
@@ -175,4 +165,4 @@ Status is noted inline. SolidCraft handles model import; this plugin starts from
    - **Partial:** Manual single-direction assembly steps are available. Animation and two-direction assembly remain planned.
 
 6. **Vector and 3D export**
-   - **Complete:** DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. Full-scale vector PDF and EPS exports contain closed cut paths.
+   - **Complete:** Editable per-sheet cut and guide sketches in SolidCraft. DXF supports separate per-sheet files, one combined model-space file, or a ZIP of per-sheet files, with separate cut, hole, and guide layers. Full-scale vector PDF and EPS exports contain closed cut paths.
